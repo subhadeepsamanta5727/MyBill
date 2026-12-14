@@ -1,0 +1,20 @@
+{
+  "name": "mybill",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cloud Billing, Inventory & GST Accounting Application (Red & White Theme)",
+  "workspaces": [
+    "server",
+    "web"
+  ],
+  "scripts": {
+    "dev": "concurrently -n API,WEB -c red,white \"npm run dev --workspace=server\" \"npm run dev --workspace=web\"",
+    "build": "npm run build --workspace=server && npm run build --workspace=web",
+    "seed": "npm run seed --workspace=server",
+    "test": "npm test --workspace=server",
+    "typecheck": "npm run typecheck --workspace=server && npm run typecheck --workspace=web"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

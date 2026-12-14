@@ -1,0 +1,67 @@
+import express from 'express';
+import cors from 'cors';
+import helmet from 'helmet';
+import { env } from './config/env.js';
+import { connectDB } from './db/connect.js';
+import { ensureSeeded } from './db/seed.js';
+import { errorHandler } from './middleware/errorHandler.js';
+import { authRouter } from './routes/authRoutes.js';
+import { businessRouter } from './routes/businessRoutes.js';
+import { categoryRouter } from './routes/categoryRoutes.js';
+import { expenseRouter } from './routes/expenseRoutes.js';
+import { invoiceRouter } from './routes/invoiceRoutes.js';
+import { itemRouter } from './routes/itemRoutes.js';
+import { partyRouter } from './routes/partyRoutes.js';
+import { paymentRouter } from './routes/paymentRoutes.js';
+import { reportRouter } from './routes/reportRoutes.js';
+
+export function createApp() {
+  const app = express();
+  app.use(helmet());
+  const allowedOrigins = env.corsOrigin.split(',').map((s) => s.trim());
+  app.use(
+    cors({
+      origin: (origin, cb) => {
+        if (!origin || allowedOrigins.includes(origin)) return cb(null, true);
+        if (env.nodeEnv === 'development' && /^https?:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin)) {
+          return cb(null, true);
+        }
+        return cb(new Error('CORS origin denied'));
+      },
+      credentials: true,
+    })
+  );
+  app.use(express.json({ limit: '5mb' }));
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true, service: 'MyBill API', timestamp: new Date().toISOString() });
+  });
+
+  app.use('/api/auth', authRouter);
+  app.use('/api/business-profile', businessRouter);
+  app.use('/api/categories', categoryRouter);
+  app.use('/api/items', itemRouter);
+  app.use('/api/parties', partyRouter);
+  app.use('/api/invoices', invoiceRouter);
+  app.use('/api/expenses', expenseRouter);
+  app.use('/api/payments', paymentRouter);
+  app.use('/api/reports', reportRouter);
+
+  app.use(errorHandler);
+  return app;
+}
+
+if (process.argv[1]?.endsWith('index.ts') || process.argv[1]?.endsWith('index.js')) {
+  connectDB()
+    .then(() => ensureSeeded())
+    .then(() => {
+      const app = createApp();
+      app.listen(env.port, () => {
+        console.log(`[API] MyBill server listening on http://127.0.0.1:${env.port}`);
+      });
+    })
+    .catch((err) => {
+      console.error('[Startup Failed]', err);
+      process.exit(1);
+    });
+}

@@ -1,0 +1,25 @@
+export const theme = {
+  colors: {
+    primary: '#dc2626',
+    primaryDark: '#b91c1c',
+    primaryLight: '#fee2e2',
+    primarySoft: '#fef2f2',
+    border: '#fecaca',
+    borderMuted: '#e5e7eb',
+    bg: '#fff7f7',
+    card: '#ffffff',
+    text: '#111827',
+    textMuted: '#6b7280',
+    success: '#047857',
+    successSoft: '#ecfdf5',
+    warning: '#b45309',
+    warningSoft: '#fffbeb',
+    danger: '#dc2626',
+    dangerSoft: '#fef2f2',
+  },
+  radius: {
+    sm: 8,
+    md: 12,
+    lg: 16,
+  },
+};
