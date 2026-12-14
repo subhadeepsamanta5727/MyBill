@@ -12,10 +12,18 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useNavigation } from '@react-navigation/native';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { ChevronDown, Plus, Trash2, UserPlus, X } from 'lucide-react-native';
+import { ArrowLeft, ChevronDown, Plus, QrCode, Trash2, UserPlus, X } from 'lucide-react-native';
 import { apiFetch, queryClient } from '../api/client';
 import { InvoiceDetailModal } from '../components/InvoiceDetailModal';
+import {
+  ProofImagePicker,
+  needsMobilePaymentProof,
+  uploadMobileProofPhoto,
+  type CompressedMobilePhoto,
+} from '../components/ProofImagePicker';
+import { UpiQrPopup } from '../components/UpiQrPopup';
 import {
   INDIAN_STATES,
   calculateGstLine,
@@ -44,6 +52,8 @@ interface DraftLine {
   rateText: string;
   discountMode: DiscountMode;
   discountText: string;
+  showSerial?: boolean;
+  serialNumber?: string;
 }
 
 interface ExtraChargeDraft {
@@ -53,9 +63,10 @@ interface ExtraChargeDraft {
 }
 
 const BILL_TYPES = ['SALE', 'PURCHASE', 'ESTIMATE', 'CREDIT_NOTE'] as const;
-const PAY_MODES = ['CASH', 'UPI', 'CARD', 'BANK_TRANSFER', 'CHEQUE', 'CREDIT'] as const;
+const PAY_MODES = ['CASH', 'UPI', 'BANK_TRANSFER', 'CHEQUE', 'CREDIT'] as const;
 
 export function NewBillScreen() {
+  const navigation = useNavigation<any>();
   const [invoiceType, setInvoiceType] = useState<(typeof BILL_TYPES)[number]>('SALE');
   const [party, setParty] = useState<PartyRecord | null>(null);
   const [challanNumber, setChallanNumber] = useState('');
@@ -79,6 +90,8 @@ export function NewBillScreen() {
   const [itemSearch, setItemSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('');
   const [categoryDropdownOpen, setCategoryDropdownOpen] = useState(false);
+  const [upiQrOpen, setUpiQrOpen] = useState(false);
+  const [proofPhoto, setProofPhoto] = useState<CompressedMobilePhoto | null>(null);
   const [savedInvoice, setSavedInvoice] = useState<InvoiceRecord | null>(null);
 
   const profileQuery = useQuery({
@@ -235,8 +248,11 @@ export function NewBillScreen() {
   }
 
   const createMutation = useMutation({
-    mutationFn: () =>
-      apiFetch<InvoiceRecord>('/api/invoices', {
+    mutationFn: async () => {
+      const proof = needsMobilePaymentProof(paymentMode)
+        ? await uploadMobileProofPhoto(proofPhoto)
+        : { url: '', publicId: '' };
+      return apiFetch<InvoiceRecord>('/api/invoices', {
         method: 'POST',
         body: JSON.stringify({
           invoiceType,
@@ -255,6 +271,7 @@ export function NewBillScreen() {
                   ? Math.max(0, rupeesToPaise(l.discountText || '0'))
                   : 0,
               discountPercent: l.discountMode === 'PERCENT' ? Math.min(100, discNum) : 0,
+              serialNumber: l.showSerial ? (l.serialNumber ?? '').trim() : '',
             };
           }),
           billDiscountMode,
@@ -271,9 +288,12 @@ export function NewBillScreen() {
             invoiceType === 'SALE' && (profileQuery.data?.showChallanNumber ?? true)
               ? challanNumber.trim()
               : '',
+          billImageUrl: proof.url,
+          billImagePublicId: proof.publicId,
           notes: notes.trim(),
         }),
-      }),
+      });
+    },
     onSuccess: (created) => {
       setSavedInvoice(created);
       setLines([]);
@@ -281,6 +301,7 @@ export function NewBillScreen() {
       setBillDiscountText('');
       setExtraCharges([]);
       setPaidText('');
+      setProofPhoto(null);
       setNotes('');
       setParty(null);
       void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
@@ -378,7 +399,17 @@ export function NewBillScreen() {
     <SafeAreaView style={styles.safe} edges={['top']}>
       <View style={styles.header}>
         <View style={styles.rowBetween}>
-          <Text style={styles.headerTitle}>New Bill</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            {navigation.canGoBack() && (
+              <TouchableOpacity
+                onPress={() => navigation.goBack()}
+                style={{ padding: 4, borderRadius: 8, backgroundColor: 'rgba(255,255,255,0.16)' }}
+              >
+                <ArrowLeft size={18} color="#fff" />
+              </TouchableOpacity>
+            )}
+            <Text style={styles.headerTitle}>New Bill</Text>
+          </View>
           <View style={styles.taxBadge}>
             <Text style={styles.taxBadgeText}>
               {isIntraState ? 'Intra-State GST' : 'Inter-State IGST'} ({getStateName(posStateCode)})
@@ -540,16 +571,53 @@ export function NewBillScreen() {
                   <View style={styles.rowBetween}>
                     <View style={{ flex: 1 }}>
                       <Text style={styles.lineName}>{l.item.name}</Text>
+                      {l.showSerial && (
+                        <TextInput
+                          value={l.serialNumber ?? ''}
+                          onChangeText={(val) =>
+                            setLines((prev) =>
+                              prev.map((x) => (x.key === l.key ? { ...x, serialNumber: val } : x))
+                            )
+                          }
+                          placeholder="Enter Serial No. (S/N)"
+                          style={styles.serialInput}
+                        />
+                      )}
                       <Text style={styles.smallMeta}>
                         GST {l.item.gstRate}% ({l.item.taxInclusive ? 'Incl.' : 'Excl.'})
                         {calc ? ` • Tax ${formatINR(calc.totalTaxPaise)}` : ''}
                       </Text>
                     </View>
-                    <TouchableOpacity
-                      onPress={() => setLines((prev) => prev.filter((x) => x.key !== l.key))}
-                    >
-                      <Trash2 size={16} color={theme.colors.danger} />
-                    </TouchableOpacity>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                      <TouchableOpacity
+                        onPress={() =>
+                          setLines((prev) =>
+                            prev.map((x) =>
+                              x.key === l.key
+                                ? {
+                                    ...x,
+                                    showSerial: !x.showSerial,
+                                    serialNumber: !x.showSerial ? x.serialNumber : '',
+                                  }
+                                : x
+                            )
+                          )
+                        }
+                        style={[styles.srCheckPill, l.showSerial && styles.srCheckPillActive]}
+                      >
+                        <View style={[styles.srBox, l.showSerial && styles.srBoxChecked]}>
+                          {l.showSerial && <Text style={styles.srCheckMark}>✓</Text>}
+                        </View>
+                        <Text style={[styles.srText, l.showSerial && { color: theme.colors.primaryDark }]}>
+                          Sr
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        onPress={() => setLines((prev) => prev.filter((x) => x.key !== l.key))}
+                      >
+                        <Trash2 size={16} color={theme.colors.danger} />
+                      </TouchableOpacity>
+                    </View>
                   </View>
 
                   <View style={styles.lineInputs}>
@@ -754,14 +822,30 @@ export function NewBillScreen() {
 
           {invoiceType !== 'ESTIMATE' && (
             <>
-              <Text style={[styles.label, { marginTop: 12 }]}>Payment Mode</Text>
+              <View style={[styles.rowBetween, { marginTop: 12, marginBottom: 4 }]}>
+                <Text style={[styles.label, { marginBottom: 0 }]}>Payment Mode</Text>
+                {paymentMode === 'UPI' && invoiceType !== 'PURCHASE' && (
+                  <TouchableOpacity
+                    onPress={() => setUpiQrOpen(true)}
+                    style={styles.showQrPill}
+                  >
+                    <QrCode size={13} color={theme.colors.primary} />
+                    <Text style={styles.showQrText}>Show QR</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
               <View style={styles.modeRow}>
                 {PAY_MODES.map((m) => {
                   const active = m === paymentMode;
                   return (
                     <TouchableOpacity
                       key={m}
-                      onPress={() => setPaymentMode(m)}
+                      onPress={() => {
+                        setPaymentMode(m);
+                        if (m === 'UPI' && invoiceType !== 'PURCHASE') {
+                          setUpiQrOpen(true);
+                        }
+                      }}
                       style={[styles.modeChip, active && styles.modeChipActive]}
                     >
                       <Text style={[styles.modeText, active && { color: '#fff' }]}>{m}</Text>
@@ -793,6 +877,18 @@ export function NewBillScreen() {
                     </Text>
                   )}
                 </View>
+              )}
+
+              {needsMobilePaymentProof(paymentMode) && (
+                <ProofImagePicker
+                  value={proofPhoto}
+                  onChange={setProofPhoto}
+                  label={
+                    paymentMode === 'CHEQUE'
+                      ? 'Cheque Photo (Optional)'
+                      : 'Bank Transfer Proof (Optional)'
+                  }
+                />
               )}
             </>
           )}
@@ -1044,6 +1140,29 @@ export function NewBillScreen() {
         </View>
       </Modal>
 
+      <UpiQrPopup
+        visible={upiQrOpen && invoiceType !== 'PURCHASE' && invoiceType !== 'ESTIMATE'}
+        onClose={() => setUpiQrOpen(false)}
+        upiId={profileQuery.data?.upiId}
+        payeeName={profileQuery.data?.upiPayeeName}
+        tradeName={profileQuery.data?.tradeName}
+        amountPaise={
+          effectivePaidPaise > 0 ? effectivePaidPaise : summary.grandTotalPaise
+        }
+        referenceLabel={invoiceType === 'CREDIT_NOTE' ? 'CREDIT-NOTE' : 'SALE-BILL'}
+        note={notes || 'Sale Bill Payment'}
+        onConfirm={
+          lines.length > 0
+            ? () => {
+                setUpiQrOpen(false);
+                handleSave();
+              }
+            : undefined
+        }
+        confirmLabel={lines.length > 0 ? 'Done • Save Bill' : undefined}
+        confirmBusy={createMutation.isPending}
+      />
+
       <InvoiceDetailModal
         visible={Boolean(savedInvoice)}
         invoice={savedInvoice}
@@ -1111,6 +1230,50 @@ const styles = StyleSheet.create({
     borderTopColor: '#f3f4f6',
   },
   lineName: { fontSize: 14, fontWeight: '700', color: theme.colors.text },
+  serialInput: {
+    marginTop: 5,
+    marginBottom: 4,
+    marginRight: 8,
+    borderWidth: 1,
+    borderColor: theme.colors.primary,
+    borderRadius: 8,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    fontSize: 13,
+    fontWeight: '800',
+    color: theme.colors.text,
+    backgroundColor: theme.colors.primarySoft,
+  },
+  srCheckPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 4,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: theme.colors.borderMuted,
+    backgroundColor: '#fff',
+  },
+  srCheckPillActive: {
+    borderColor: theme.colors.primary,
+    backgroundColor: theme.colors.primarySoft,
+  },
+  srBox: {
+    width: 13,
+    height: 13,
+    borderRadius: 3,
+    borderWidth: 1.5,
+    borderColor: theme.colors.textMuted,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  srBoxChecked: {
+    borderColor: theme.colors.primary,
+    backgroundColor: theme.colors.primary,
+  },
+  srCheckMark: { color: '#fff', fontSize: 9, fontWeight: '900', lineHeight: 11 },
+  srText: { fontSize: 11, fontWeight: '700', color: theme.colors.textMuted },
   smallMeta: { fontSize: 10, color: theme.colors.textMuted, marginTop: 1 },
   lineInputs: { flexDirection: 'row', alignItems: 'flex-end', gap: 6, marginTop: 8 },
   smallLabel: { fontSize: 10, color: theme.colors.textMuted, marginBottom: 2 },
@@ -1324,4 +1487,16 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.border,
   },
   emptyAddPartyText: { fontSize: 13, fontWeight: '800', color: theme.colors.primary },
+  showQrPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: theme.colors.primary,
+    backgroundColor: theme.colors.primarySoft,
+  },
+  showQrText: { fontSize: 11, fontWeight: '800', color: theme.colors.primary },
 });

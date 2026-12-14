@@ -354,6 +354,11 @@ export function InvoicePrintDocument({
                   <td className={`${cellBorder} px-2 py-1.5 tabular-nums`}>{idx + 1}</td>
                   <td className={`${cellBorder} px-2 py-1.5`}>
                     <div className="font-semibold text-neutral-900">{l.itemName}</div>
+                    {!invoice.isQuickSale && l.serialNumber && (
+                      <div className="mt-0.5 text-[11px] font-extrabold text-neutral-900">
+                        S/N: {l.serialNumber}
+                      </div>
+                    )}
                     {!invoice.isQuickSale && (
                       <div className="text-[10px] text-neutral-500">
                         HSN: {l.hsnCode || '-'}
@@ -658,18 +663,20 @@ export function InvoicePrintDocument({
         </div>
         {invoice.lines.map((l, idx) =>
           isCompact || is58mm ? (
-            <div
-              key={`${l.itemId ?? 'quick'}-${idx}`}
-              className="mt-1 flex justify-between gap-1 text-[10px]"
-            >
-              <span className="truncate">
-                {invoice.isQuickSale
-                  ? `${l.itemName} (${l.enteredQty}×${formatINR(l.unitPricePaise)})`
-                  : `${l.itemName} (${l.enteredQty}${l.unitLabel})`}
-              </span>
-              <span className="shrink-0 tabular-nums font-semibold">
-                {formatINR(l.lineTotalPaise)}
-              </span>
+            <div key={`${l.itemId ?? 'quick'}-${idx}`} className="mt-1 text-[10px]">
+              <div className="flex justify-between gap-1">
+                <span className="truncate">
+                  {invoice.isQuickSale
+                    ? `${l.itemName} (${l.enteredQty}×${formatINR(l.unitPricePaise)})`
+                    : `${l.itemName} (${l.enteredQty}${l.unitLabel})`}
+                </span>
+                <span className="shrink-0 tabular-nums font-semibold">
+                  {formatINR(l.lineTotalPaise)}
+                </span>
+              </div>
+              {l.serialNumber && (
+                <div className="font-extrabold">S/N: {l.serialNumber}</div>
+              )}
             </div>
           ) : invoice.isQuickSale ? (
             <div key={`${l.itemId ?? 'quick'}-${idx}`} className="mt-1">
@@ -684,6 +691,9 @@ export function InvoicePrintDocument({
           ) : (
             <div key={`${l.itemId ?? 'quick'}-${idx}`} className="mt-1">
               <div className="truncate font-semibold">{l.itemName}</div>
+              {l.serialNumber && (
+                <div className="text-[10px] font-extrabold">S/N: {l.serialNumber}</div>
+              )}
               <div className="flex justify-between text-[10px]">
                 <span>
                   {l.enteredQty} {l.unitLabel} x {formatINR(l.unitPricePaise)} ({l.gstRate}%)

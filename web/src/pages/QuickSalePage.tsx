@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Delete,
   Equal,
+  QrCode,
   RotateCcw,
   Search,
   Trash2,
@@ -24,8 +25,15 @@ import {
 } from '@mybill/shared';
 import { apiFetch } from '../api/client';
 import { Modal } from '../components/common/Modal';
+import {
+  ProofImageField,
+  needsPaymentProof,
+  uploadProofImageIfPresent,
+} from '../components/common/ProofImageField';
 import { PrintInvoiceModal } from '../components/pos/PrintInvoiceModal';
+import { QuickUpiQrModal } from '../components/pos/QuickUpiQrModal';
 import type { InvoiceRecord } from '../components/pos/UpiQrModal';
+import type { CompressedBillImage } from '../utils/imageCompress';
 import { useGlobalShortcuts } from '../hooks/useGlobalShortcuts';
 import {
   getCurrentLocalTime,
@@ -33,12 +41,11 @@ import {
   type PartyRecord,
 } from '../store/posStore';
 
-type QuickPayMode = 'CASH' | 'UPI' | 'CARD' | 'BANK_TRANSFER' | 'CHEQUE';
+type QuickPayMode = 'CASH' | 'UPI' | 'BANK_TRANSFER' | 'CHEQUE';
 
 const QUICK_MODES: { id: QuickPayMode; label: string }[] = [
   { id: 'CASH', label: 'Cash' },
   { id: 'UPI', label: 'UPI' },
-  { id: 'CARD', label: 'Card' },
   { id: 'BANK_TRANSFER', label: 'Bank Transfer' },
   { id: 'CHEQUE', label: 'Cheque' },
 ];
@@ -75,6 +82,8 @@ export function QuickSalePage() {
   } | null>(null);
 
   const [showCustomerModal, setShowCustomerModal] = useState(false);
+  const [showUpiQrModal, setShowUpiQrModal] = useState(false);
+  const [proofPhoto, setProofPhoto] = useState<CompressedBillImage | null>(null);
   const [saveAfterCustomer, setSaveAfterCustomer] = useState(false);
   const [customerSearch, setCustomerSearch] = useState('');
   const [customerError, setCustomerError] = useState('');
@@ -221,6 +230,9 @@ export function QuickSalePage() {
       const safeTime = invoiceTime || getCurrentLocalTime();
       const combined = new Date(`${safeDate}T${safeTime}:00`);
       const targetPartyId = overridePartyId ?? selectedCustomer?._id;
+      const proof = needsPaymentProof(paymentMode)
+        ? await uploadProofImageIfPresent(proofPhoto)
+        : { url: '', publicId: '' };
 
       return apiFetch<InvoiceRecord>('/api/invoices/quick-sale', {
         method: 'POST',
@@ -233,6 +245,8 @@ export function QuickSalePage() {
           billDiscountPaise: appliedDiscountPaise,
           paidPaise: effectivePaidPaise,
           paymentMode,
+          billImageUrl: proof.url,
+          billImagePublicId: proof.publicId,
           notes,
         }),
       });
@@ -245,6 +259,7 @@ export function QuickSalePage() {
       setIsReceivedCustom(false);
       setReceivedRupees('');
       setSelectedCustomer(null);
+      setProofPhoto(null);
       setNotes('');
       qc.invalidateQueries({ queryKey: ['invoices'] });
       qc.invalidateQueries({ queryKey: ['payments'] });
@@ -333,7 +348,8 @@ export function QuickSalePage() {
       }
     },
     onEscape: () => {
-      if (showCustomerModal) setShowCustomerModal(false);
+      if (showUpiQrModal) setShowUpiQrModal(false);
+      else if (showCustomerModal) setShowCustomerModal(false);
       else if (printState) setPrintState(null);
     },
   });
@@ -838,15 +854,28 @@ export function QuickSalePage() {
 
             {/* Payment Mode Selector */}
             <div>
-              <label className="mb-1.5 block text-xs font-bold text-neutral-700">
-                Payment Mode
-              </label>
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <label className="text-xs font-bold text-neutral-700">Payment Mode</label>
+                {paymentMode === 'UPI' && (
+                  <button
+                    type="button"
+                    onClick={() => setShowUpiQrModal(true)}
+                    className="inline-flex items-center gap-1 rounded-full border border-red-200 bg-red-50 px-2.5 py-0.5 text-[11px] font-bold text-red-700 hover:bg-red-100"
+                  >
+                    <QrCode className="h-3 w-3" />
+                    Show QR
+                  </button>
+                )}
+              </div>
               <div className="flex flex-wrap gap-1.5">
                 {QUICK_MODES.map((m) => (
                   <button
                     key={m.id}
                     type="button"
-                    onClick={() => setPaymentMode(m.id)}
+                    onClick={() => {
+                      setPaymentMode(m.id);
+                      if (m.id === 'UPI') setShowUpiQrModal(true);
+                    }}
                     className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
                       paymentMode === m.id
                         ? 'bg-red-600 text-white shadow-sm'
@@ -860,18 +889,35 @@ export function QuickSalePage() {
             </div>
 
             {upiUri && (
-              <div className="flex items-center gap-3 rounded-xl border border-red-200 bg-red-50/30 p-3">
+              <button
+                type="button"
+                onClick={() => setShowUpiQrModal(true)}
+                className="flex w-full items-center gap-3 rounded-xl border border-red-200 bg-red-50/30 p-3 text-left transition hover:bg-red-50/70"
+              >
                 <div className="rounded-lg border border-red-100 bg-white p-1.5">
                   <QRCodeSVG value={upiUri} size={76} level="M" />
                 </div>
                 <div className="text-xs">
-                  <div className="font-bold text-red-800">Scan to Pay via UPI</div>
+                  <div className="font-bold text-red-800">Scan to Pay via UPI (Tap to Enlarge)</div>
                   <div className="font-mono text-[11px] text-neutral-600">{profile?.upiId}</div>
                   <div className="mt-0.5 text-sm font-extrabold text-red-600 tabular-nums">
                     {formatINR(effectivePaidPaise)}
                   </div>
                 </div>
-              </div>
+              </button>
+            )}
+
+            {needsPaymentProof(paymentMode) && (
+              <ProofImageField
+                value={proofPhoto}
+                onChange={setProofPhoto}
+                label={
+                  paymentMode === 'CHEQUE'
+                    ? 'Cheque Photo (Optional)'
+                    : 'Bank Transfer Proof (Optional)'
+                }
+                onError={setErrorMsg}
+              />
             )}
 
             <div>
@@ -1101,6 +1147,27 @@ export function QuickSalePage() {
           </form>
         </div>
       </Modal>
+
+      <QuickUpiQrModal
+        open={showUpiQrModal}
+        onClose={() => setShowUpiQrModal(false)}
+        upiId={profile?.upiId}
+        payeeName={profile?.upiPayeeName}
+        tradeName={profile?.tradeName}
+        amountPaise={effectivePaidPaise}
+        referenceLabel="QUICK-SALE"
+        note={notes || 'Quick Sale Payment'}
+        onConfirmAction={
+          hasBillableItems
+            ? () => {
+                setShowUpiQrModal(false);
+                handlePayAndSave();
+              }
+            : undefined
+        }
+        confirmLabel={`Pay & Save (${formatINR(effectivePaidPaise)})`}
+        confirmDisabled={saveQuickMutation.isPending || !hasBillableItems}
+      />
     </div>
   );
 }

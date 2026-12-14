@@ -51,6 +51,8 @@ export interface PosCartLine {
   discountMode: DiscountMode;
   discountPaise: number;
   discountPercent: number;
+  showSerialInput?: boolean;
+  serialNumber?: string;
 }
 
 interface PosState {
@@ -105,6 +107,8 @@ interface PosState {
         | 'discountMode'
         | 'discountPaise'
         | 'discountPercent'
+        | 'showSerialInput'
+        | 'serialNumber'
       >
     >
   ) => void;
@@ -227,6 +231,8 @@ export const usePosStore = create<PosState>((set) => ({
             discountMode: 'FLAT',
             discountPaise: 0,
             discountPercent: 0,
+            showSerialInput: false,
+            serialNumber: '',
           },
         ],
       };
@@ -246,6 +252,8 @@ export const usePosStore = create<PosState>((set) => ({
           discountMode: 'FLAT',
           discountPaise: 0,
           discountPercent: 0,
+          showSerialInput: false,
+          serialNumber: '',
         },
       ],
     })),
@@ -263,6 +271,8 @@ export const usePosStore = create<PosState>((set) => ({
               discountMode: 'FLAT',
               discountPaise: 0,
               discountPercent: 0,
+              showSerialInput: false,
+              serialNumber: '',
             }
           : l
       ),

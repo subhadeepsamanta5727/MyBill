@@ -136,6 +136,7 @@ export const invoiceLineInputSchema = z.object({
   discountMode: z.enum(['FLAT', 'PERCENT']).optional(),
   discountPaise: z.number().int().nonnegative().optional(),
   discountPercent: z.number().min(0).max(100).optional(),
+  serialNumber: z.string().trim().max(120).optional(),
 });
 
 export const createInvoiceSchema = z.object({
@@ -163,6 +164,8 @@ export const createInvoiceSchema = z.object({
   paymentRef: z.string().trim().default(''),
   enableRoundOff: z.boolean().default(true),
   challanNumber: z.string().trim().max(40).optional(),
+  billImageUrl: z.string().trim().optional(),
+  billImagePublicId: z.string().trim().optional(),
   notes: z.string().trim().default(''),
   customerSignatureDataUrl: z.string().optional(),
   sourceEstimateId: z.string().optional(),
@@ -180,8 +183,10 @@ export const createQuickSaleSchema = z.object({
   lines: z.array(quickSaleLineSchema).min(1, 'Enter at least one amount'),
   billDiscountPaise: z.number().int().nonnegative().default(0),
   paidPaise: z.number().int().nonnegative().optional(),
-  paymentMode: z.enum(['CASH', 'UPI', 'CARD', 'BANK_TRANSFER', 'CHEQUE']).default('CASH'),
+  paymentMode: z.enum(['CASH', 'UPI', 'BANK_TRANSFER', 'CHEQUE']).default('CASH'),
   paymentRef: z.string().trim().default(''),
+  billImageUrl: z.string().trim().optional(),
+  billImagePublicId: z.string().trim().optional(),
   notes: z.string().trim().default(''),
 });
 
@@ -193,9 +198,11 @@ export const createQuickPurchaseSchema = z
     vendorBillNo: z.string().trim().default(''),
     totalAmountPaise: z.number().int().positive('Total amount must be greater than 0'),
     paidPaise: z.number().int().nonnegative().default(0),
-    paymentMode: z.enum(['CASH', 'UPI', 'CARD', 'BANK_TRANSFER', 'CHEQUE']).default('CASH'),
+    paymentMode: z.enum(['CASH', 'UPI', 'BANK_TRANSFER', 'CHEQUE']).default('CASH'),
     paymentRef: z.string().trim().default(''),
     notes: z.string().trim().default(''),
+    billImageUrl: z.string().trim().optional(),
+    billImagePublicId: z.string().trim().optional(),
   })
   .refine((d) => Boolean(d.partyId || (d.vendorName && d.vendorName.trim().length > 0)), {
     message: 'Select or enter a vendor name',
@@ -213,8 +220,10 @@ export const createPaymentSchema = z
     paymentDate: z.string().optional(),
     amountPaise: z.number().int().nonnegative().default(0),
     discountPaise: z.number().int().nonnegative().default(0),
-    mode: z.enum(['CASH', 'UPI', 'BANK_TRANSFER', 'CARD', 'CHEQUE']).default('UPI'),
+    mode: z.enum(['CASH', 'UPI', 'BANK_TRANSFER', 'CHEQUE']).default('UPI'),
     referenceNo: z.string().trim().default(''),
+    proofImageUrl: z.string().trim().optional(),
+    proofImagePublicId: z.string().trim().optional(),
     notes: z.string().trim().default(''),
     allocations: z.array(paymentAllocationSchema).default([]),
   })
@@ -248,8 +257,10 @@ export const expenseInputSchema = z.object({
   vendorName: z.string().trim().default(''),
   amountPaise: z.number().int().positive('Amount must be > 0'),
   gstPaise: z.number().int().nonnegative().default(0),
-  paymentMode: z.enum(['CASH', 'UPI', 'BANK_TRANSFER', 'CARD', 'CHEQUE']).default('UPI'),
+  paymentMode: z.enum(['CASH', 'UPI', 'BANK_TRANSFER', 'CHEQUE']).default('UPI'),
   referenceNo: z.string().trim().default(''),
+  proofImageUrl: z.string().trim().optional(),
+  proofImagePublicId: z.string().trim().optional(),
   notes: z.string().trim().default(''),
 });
 

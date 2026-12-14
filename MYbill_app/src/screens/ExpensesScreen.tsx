@@ -12,10 +12,17 @@ import {
   View,
 } from 'react-native';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { Plus, Trash2, X } from 'lucide-react-native';
+import { Image as ImageIcon, Plus, Trash2, X } from 'lucide-react-native';
 import { apiFetch, queryClient } from '../api/client';
 import { DateFilterBar } from '../components/DateFilterBar';
 import { PaginatorBar } from '../components/PaginatorBar';
+import {
+  ProofImagePicker,
+  ProofPhotoModal,
+  needsMobilePaymentProof,
+  uploadMobileProofPhoto,
+  type CompressedMobilePhoto,
+} from '../components/ProofImagePicker';
 import { EXPENSE_CATEGORIES, formatINR, rupeesToPaise, type ExpenseCategory } from '../shared';
 import { theme } from '../theme';
 import type { ExpenseRecord } from '../types/api';
@@ -25,7 +32,7 @@ import {
   type DateFilterPreset,
 } from '../utils/datePresets';
 
-const PAY_MODES = ['CASH', 'UPI', 'BANK_TRANSFER', 'CARD', 'CHEQUE'] as const;
+const PAY_MODES = ['CASH', 'UPI', 'BANK_TRANSFER', 'CHEQUE'] as const;
 
 export function ExpensesScreen() {
   const [datePreset, setDatePreset] = useState<DateFilterPreset>('ALL');
@@ -42,6 +49,8 @@ export function ExpensesScreen() {
   const [paymentMode, setPaymentMode] = useState<(typeof PAY_MODES)[number]>('CASH');
   const [referenceNo, setReferenceNo] = useState('');
   const [notes, setNotes] = useState('');
+  const [proofPhoto, setProofPhoto] = useState<CompressedMobilePhoto | null>(null);
+  const [photoViewer, setPhotoViewer] = useState<{ url: string; title: string } | null>(null);
 
   const qs = buildDateQueryString(datePreset, {
     category: catFilter,
@@ -53,8 +62,11 @@ export function ExpensesScreen() {
   });
 
   const createMutation = useMutation({
-    mutationFn: () =>
-      apiFetch<ExpenseRecord>('/api/expenses', {
+    mutationFn: async () => {
+      const proof = needsMobilePaymentProof(paymentMode)
+        ? await uploadMobileProofPhoto(proofPhoto)
+        : { url: '', publicId: '' };
+      return apiFetch<ExpenseRecord>('/api/expenses', {
         method: 'POST',
         body: JSON.stringify({
           title: title.trim(),
@@ -64,9 +76,12 @@ export function ExpensesScreen() {
           vendorName: vendorName.trim(),
           paymentMode,
           referenceNo: referenceNo.trim(),
+          proofImageUrl: proof.url,
+          proofImagePublicId: proof.publicId,
           notes: notes.trim(),
         }),
-      }),
+      });
+    },
     onSuccess: () => {
       setModalOpen(false);
       setTitle('');
@@ -74,6 +89,7 @@ export function ExpensesScreen() {
       setGstText('');
       setVendorName('');
       setReferenceNo('');
+      setProofPhoto(null);
       setNotes('');
       void queryClient.invalidateQueries({ queryKey: ['expenses'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
@@ -179,6 +195,22 @@ export function ExpensesScreen() {
                   {formatShortDate(exp.expenseDate)}
                   {exp.vendorName ? ` • ${exp.vendorName}` : ''}
                 </Text>
+                {Boolean(exp.proofImageUrl) && (
+                  <TouchableOpacity
+                    onPress={() =>
+                      setPhotoViewer({
+                        url: exp.proofImageUrl!,
+                        title: `${exp.expenseNumber} — Proof Photo`,
+                      })
+                    }
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4 }}
+                  >
+                    <ImageIcon size={12} color={theme.colors.primary} />
+                    <Text style={{ fontSize: 11, fontWeight: '800', color: theme.colors.primary }}>
+                      View Proof Photo
+                    </Text>
+                  </TouchableOpacity>
+                )}
               </View>
               <View style={{ alignItems: 'flex-end', gap: 6 }}>
                 <Text style={styles.amt}>{formatINR(exp.amountPaise)}</Text>
@@ -253,6 +285,17 @@ export function ExpensesScreen() {
               <TextInput value={vendorName} onChangeText={setVendorName} placeholder="Optional" style={styles.input} />
               <Text style={styles.label}>Reference No (Optional)</Text>
               <TextInput value={referenceNo} onChangeText={setReferenceNo} placeholder="Receipt / UTR #" style={styles.input} />
+              {needsMobilePaymentProof(paymentMode) && (
+                <ProofImagePicker
+                  value={proofPhoto}
+                  onChange={setProofPhoto}
+                  label={
+                    paymentMode === 'CHEQUE'
+                      ? 'Cheque Photo (Optional)'
+                      : 'Bank Transfer Proof (Optional)'
+                  }
+                />
+              )}
               <Text style={styles.label}>Notes (Optional)</Text>
               <TextInput value={notes} onChangeText={setNotes} placeholder="Optional remarks" style={styles.input} />
               <TouchableOpacity onPress={() => createMutation.mutate()} style={styles.saveBtn}>
@@ -262,6 +305,7 @@ export function ExpensesScreen() {
           </View>
         </View>
       </Modal>
+      <ProofPhotoModal photo={photoViewer} onClose={() => setPhotoViewer(null)} />
     </View>
   );
 }

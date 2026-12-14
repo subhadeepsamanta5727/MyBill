@@ -14,6 +14,7 @@ import { itemRouter } from './routes/itemRoutes.js';
 import { partyRouter } from './routes/partyRoutes.js';
 import { paymentRouter } from './routes/paymentRoutes.js';
 import { reportRouter } from './routes/reportRoutes.js';
+import { uploadRouter } from './routes/uploadRoutes.js';
 
 export function createApp() {
   const app = express();
@@ -46,6 +47,7 @@ export function createApp() {
   app.use('/api/expenses', expenseRouter);
   app.use('/api/payments', paymentRouter);
   app.use('/api/reports', reportRouter);
+  app.use('/api/uploads', uploadRouter);
 
   app.use(errorHandler);
   return app;

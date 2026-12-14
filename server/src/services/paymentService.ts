@@ -89,6 +89,8 @@ export async function createPaymentTransactional(
           discountPaise,
           mode: dto.mode,
           referenceNo: dto.referenceNo,
+          proofImageUrl: dto.proofImageUrl?.trim() || '',
+          proofImagePublicId: dto.proofImagePublicId?.trim() || '',
           notes: dto.notes,
           allocations: resolvedAllocations,
           createdBy: userId ? new Types.ObjectId(userId) : undefined,

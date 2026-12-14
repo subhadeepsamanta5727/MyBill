@@ -61,6 +61,7 @@ export interface InvoiceLineRecord {
   itemName: string;
   sku?: string;
   hsnCode?: string;
+  serialNumber?: string;
   unitUsed: 'BASE' | 'SECONDARY';
   unitLabel: string;
   enteredQty: number;
@@ -85,6 +86,8 @@ export interface InvoiceRecord {
   invoiceDate: string;
   isQuickSale?: boolean;
   challanNumber?: string;
+  billImageUrl?: string;
+  billImagePublicId?: string;
   partyId: string;
   customerSnapshot: {
     name: string;
@@ -127,6 +130,7 @@ export interface PaymentRecord {
   discountPaise: number;
   mode: string;
   referenceNo?: string;
+  proofImageUrl?: string;
   notes?: string;
 }
 
@@ -141,6 +145,7 @@ export interface ExpenseRecord {
   gstPaise: number;
   paymentMode: string;
   referenceNo?: string;
+  proofImageUrl?: string;
   notes?: string;
 }
 

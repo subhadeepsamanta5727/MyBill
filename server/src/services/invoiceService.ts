@@ -93,6 +93,7 @@ export async function createInvoiceTransactional(
         itemName: item.name,
         sku: item.sku,
         hsnCode: item.hsnCode,
+        serialNumber: line.serialNumber?.trim() ?? '',
         unitUsed: line.unitUsed,
         baseUnit: item.baseUnit,
         secondaryUnit: item.secondaryUnit || undefined,
@@ -180,6 +181,7 @@ export async function createInvoiceTransactional(
               itemName: line.itemName,
               sku: line.sku ?? '',
               hsnCode: line.hsnCode ?? '',
+              serialNumber: line.serialNumber?.trim() ?? '',
               unitUsed: line.unitUsed,
               unitLabel: line.unitLabel,
               enteredQty: line.enteredQty,
@@ -221,6 +223,8 @@ export async function createInvoiceTransactional(
           paymentStatus,
           paymentMode: dto.paymentMode,
           challanNumber: dto.challanNumber ?? '',
+          billImageUrl: dto.billImageUrl?.trim() || '',
+          billImagePublicId: dto.billImagePublicId?.trim() || '',
           notes: dto.notes,
           customerSignatureDataUrl: dto.customerSignatureDataUrl ?? '',
           sourceEstimateId: dto.sourceEstimateId
@@ -464,10 +468,11 @@ export async function convertEstimateToSaleInvoice(
         .map((l) => ({
           itemId: l.itemId!.toString(),
           unitUsed: l.unitUsed,
-        enteredQty: l.enteredQty,
-        unitPricePaise: l.unitPricePaise,
-        discountPaise: l.discountAppliedPaise,
-      })),
+          enteredQty: l.enteredQty,
+          unitPricePaise: l.unitPricePaise,
+          discountPaise: l.discountAppliedPaise,
+          serialNumber: l.serialNumber ?? '',
+        })),
       billDiscountMode: 'FLAT',
       billDiscountPaise: estimate.billDiscountPaise ?? 0,
       shippingPaise: estimate.shippingPaise ?? 0,
@@ -628,6 +633,8 @@ export async function createQuickSaleTransactional(
           paymentStatus,
           paymentMode: dto.paymentMode as PaymentMode,
           isQuickSale: true,
+          billImageUrl: dto.billImageUrl?.trim() || '',
+          billImagePublicId: dto.billImagePublicId?.trim() || '',
           notes: dto.notes || `Quick Sale (${lines.length} item${lines.length === 1 ? '' : 's'})`,
           customerSignatureDataUrl: '',
           createdBy: userId ? new Types.ObjectId(userId) : undefined,
@@ -853,6 +860,8 @@ export async function createQuickPurchaseTransactional(
           paymentStatus,
           paymentMode: dto.paymentMode as PaymentMode,
           isQuickSale: false,
+          billImageUrl: dto.billImageUrl?.trim() || '',
+          billImagePublicId: dto.billImagePublicId?.trim() || '',
           notes:
             dto.notes ||
             (dto.vendorBillNo

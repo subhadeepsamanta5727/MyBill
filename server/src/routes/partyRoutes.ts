@@ -7,6 +7,7 @@ import { AppError } from '../middleware/errorHandler.js';
 import { Invoice } from '../models/Invoice.js';
 import { Party } from '../models/Party.js';
 import { PartyLedger } from '../models/PartyLedger.js';
+import { buildPartyLedgerReport } from '../services/reportService.js';
 import { parseDateRangeFromQuery } from '../utils/dateRange.js';
 
 export const partyRouter = Router();
@@ -148,28 +149,16 @@ partyRouter.get('/:id/ledger', requireAuth, async (req, res, next) => {
       req.query as Record<string, unknown>
     );
 
-    const party = await Party.findById(req.params.id).lean();
-    if (!party) throw new AppError(404, 'Party not found');
-
-    const ledgerQuery: Record<string, unknown> = { partyId: party._id };
-    if (fromDate || toDate) {
-      const range: Record<string, Date> = {};
-      if (fromDate) range.$gte = fromDate;
-      if (toDate) range.$lte = toDate;
-      ledgerQuery.createdAt = range;
-    }
-
-    const limitCount = fromDate || toDate ? 5000 : 150;
-
-    const [rawLedgerDesc, priorEntry, openInvoices] = await Promise.all([
-      PartyLedger.find(ledgerQuery).sort({ createdAt: -1, _id: -1 }).limit(limitCount).lean(),
-      fromDate
-        ? PartyLedger.findOne({ partyId: party._id, createdAt: { $lt: fromDate } })
-            .sort({ createdAt: -1, _id: -1 })
-            .lean()
-        : Promise.resolve(null),
+    const partyId = String(req.params.id);
+    const [statement, openInvoices] = await Promise.all([
+      buildPartyLedgerReport(partyId, {
+        fromStr,
+        toStr,
+        fromDate,
+        toDate,
+      }),
       Invoice.find({
-        partyId: req.params.id,
+        partyId,
         invoiceType: { $in: ['SALE', 'PURCHASE'] },
         paymentStatus: { $in: ['UNPAID', 'PARTIAL'] },
       })
@@ -177,31 +166,13 @@ partyRouter.get('/:id/ledger', requireAuth, async (req, res, next) => {
         .lean(),
     ]);
 
-    // Chronological order (oldest to newest)
-    const ledger = [...rawLedgerDesc].reverse();
-
-    const openingBalancePaise = fromDate ? (priorEntry?.balanceAfterPaise ?? 0) : 0;
-    const totalDebitPaise = ledger.reduce((sum, row) => sum + row.debitPaise, 0);
-    const totalCreditPaise = ledger.reduce((sum, row) => sum + row.creditPaise, 0);
-    const closingBalancePaise =
-      ledger.length > 0
-        ? ledger[ledger.length - 1].balanceAfterPaise
-        : fromDate || toDate
-          ? openingBalancePaise
-          : party.currentBalancePaise;
+    if (!statement) throw new AppError(404, 'Party not found');
 
     res.json({
-      party,
-      ledger,
+      party: statement.party,
+      ledger: statement.entries,
       openInvoices,
-      summary: {
-        openingBalancePaise,
-        totalDebitPaise,
-        totalCreditPaise,
-        closingBalancePaise,
-        from: fromStr ?? null,
-        to: toStr ?? null,
-      },
+      summary: statement.summary,
     });
   } catch (err) {
     next(err);

@@ -257,7 +257,7 @@ export function ReportsScreen() {
                   <View style={styles.kpiCard}>
                     <Text style={styles.label}>Opening Balance</Text>
                     <Text style={styles.val}>
-                      {formatINR(partyStmt.data.summary.openingBalancePaise)}
+                      {formatINR(partyStmt.data.summary.openingBalancePaise, true)}
                     </Text>
                   </View>
                   <View style={styles.kpiCard}>
@@ -275,11 +275,24 @@ export function ReportsScreen() {
                   <View style={styles.kpiCard}>
                     <Text style={styles.label}>Closing Balance</Text>
                     <Text style={[styles.val, { color: theme.colors.primary }]}>
-                      {formatINR(partyStmt.data.summary.closingBalancePaise)}
+                      {formatINR(partyStmt.data.summary.closingBalancePaise, true)}
                     </Text>
                   </View>
                 </View>
                 <Text style={styles.sectionTitle}>Entries ({stmtLedger.length})</Text>
+                {page === 1 && (
+                  <View style={[styles.rowCard, { backgroundColor: '#fffbeb', borderColor: '#fde68a' }]}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.rowTitle}>OPENING B/F</Text>
+                      <Text style={styles.rowSub}>Opening Balance</Text>
+                    </View>
+                    <View style={{ alignItems: 'flex-end' }}>
+                      <Text style={[styles.rowAmt, { color: theme.colors.text }]}>
+                        {formatINR(partyStmt.data.summary.openingBalancePaise, true)}
+                      </Text>
+                    </View>
+                  </View>
+                )}
                 {pagedStmt.map((row) => (
                   <View key={row._id} style={styles.rowCard}>
                     <View style={{ flex: 1 }}>
@@ -301,10 +314,28 @@ export function ReportsScreen() {
                           ? `Dr ${formatINR(row.debitPaise)}`
                           : `Cr ${formatINR(row.creditPaise)}`}
                       </Text>
-                      <Text style={styles.rowSub}>Bal: {formatINR(row.balanceAfterPaise)}</Text>
+                      <Text style={styles.rowSub}>
+                        Bal: {formatINR(row.balanceAfterPaise, true)}
+                      </Text>
                     </View>
                   </View>
                 ))}
+                <View style={[styles.rowCard, { backgroundColor: '#fef2f2', borderColor: theme.colors.primary }]}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.rowTitle, { color: theme.colors.primaryDark }]}>
+                      Closing Balance / Totals
+                    </Text>
+                    <Text style={styles.rowSub}>
+                      Debit: {formatINR(partyStmt.data.summary.totalDebitPaise)} • Credit:{' '}
+                      {formatINR(partyStmt.data.summary.totalCreditPaise)}
+                    </Text>
+                  </View>
+                  <View style={{ alignItems: 'flex-end' }}>
+                    <Text style={[styles.rowAmt, { color: theme.colors.primary }]}>
+                      {formatINR(partyStmt.data.summary.closingBalancePaise, true)}
+                    </Text>
+                  </View>
+                </View>
                 <PaginatorBar page={page} totalItems={stmtLedger.length} pageSize={pageSize} onPageChange={setPage} />
               </>
             ) : null}

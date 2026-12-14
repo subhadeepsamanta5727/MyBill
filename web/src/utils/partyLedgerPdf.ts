@@ -178,19 +178,17 @@ export function downloadPartyLedgerPdf({
   const chronological = [...entries].sort(
     (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
   );
-  const bodyRows: string[][] = [];
-
-  if (from) {
-    bodyRows.push([
-      formatDateLabel(from),
+  const bodyRows: string[][] = [
+    [
+      from ? formatDateLabel(from) : 'Start',
       'OPENING B/F',
       '-',
-      'Balance brought forward before period start',
+      from ? 'Balance brought forward before period start' : 'Opening balance',
       '-',
       '-',
       formatPdfInr(summary.openingBalancePaise, true),
-    ]);
-  }
+    ],
+  ];
 
   if (chronological.length === 0) {
     bodyRows.push(['-', '-', '-', 'No ledger transactions found in selected date range.', '-', '-', '-']);

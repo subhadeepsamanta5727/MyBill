@@ -15,7 +15,11 @@ import {
   convertEstimateToSaleInvoice,
 } from '../services/invoiceService.js';
 import { createPaymentTransactional } from '../services/paymentService.js';
-import { getDayBookReport, getItemProfitReport } from '../services/reportService.js';
+import {
+  buildPartyLedgerReport,
+  getDayBookReport,
+  getItemProfitReport,
+} from '../services/reportService.js';
 import { Expense } from '../models/Expense.js';
 
 describe('Transactional Invoice & Ledger Integration', () => {
@@ -248,5 +252,47 @@ describe('Transactional Invoice & Ledger Integration', () => {
         finalDayBook.totals.expensesPaise
     );
     assert.ok(finalDayBook.totals.payableDuePaise >= 50000);
+
+    // Verify party ledger Opening + Total Debit - Total Credit === Closing invariant
+    const seededOpeningParty = await Party.create({
+      name: 'Opening Ledger Test Customer',
+      type: 'CUSTOMER',
+      stateCode: '27',
+      openingBalancePaise: 50000,
+      currentBalancePaise: 50000,
+    });
+    await PartyLedger.create({
+      partyId: seededOpeningParty._id,
+      partyName: seededOpeningParty.name,
+      refType: 'OPENING',
+      refId: seededOpeningParty._id,
+      refNumber: 'OPENING',
+      debitPaise: 50000,
+      creditPaise: 0,
+      balanceAfterPaise: 50000,
+      note: 'Opening balance',
+    });
+    await createQuickSaleTransactional({
+      partyId: seededOpeningParty._id.toString(),
+      lines: [{ qty: 1, unitPricePaise: 25000, amountPaise: 25000 }],
+      billDiscountPaise: 0,
+      paidPaise: 10000,
+      paymentMode: 'CASH',
+      paymentRef: '',
+      notes: '',
+    });
+
+    const stmt = await buildPartyLedgerReport(seededOpeningParty._id.toString());
+    assert.ok(stmt);
+    assert.equal(stmt.summary.openingBalancePaise, 50000);
+    assert.equal(stmt.summary.totalDebitPaise, 25000);
+    assert.equal(stmt.summary.totalCreditPaise, 10000);
+    assert.equal(stmt.summary.closingBalancePaise, 65000);
+    assert.equal(
+      stmt.summary.openingBalancePaise +
+        stmt.summary.totalDebitPaise -
+        stmt.summary.totalCreditPaise,
+      stmt.summary.closingBalancePaise
+    );
   });
 });

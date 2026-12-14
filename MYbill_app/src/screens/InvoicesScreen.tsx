@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Image,
   Modal,
   RefreshControl,
   ScrollView,
@@ -12,7 +13,9 @@ import {
   View,
 } from 'react-native';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { ArrowRightLeft, Plus, X } from 'lucide-react-native';
+import * as ImagePicker from 'expo-image-picker';
+import { SaveFormat, manipulateAsync } from 'expo-image-manipulator';
+import { ArrowRightLeft, Camera, Image as ImageIcon, Plus, Trash2, X } from 'lucide-react-native';
 import { apiFetch, queryClient } from '../api/client';
 import { DateFilterBar } from '../components/DateFilterBar';
 import { InvoiceDetailModal } from '../components/InvoiceDetailModal';
@@ -28,7 +31,7 @@ import {
 
 const TYPE_TABS = ['ALL', 'SALE', 'PURCHASE', 'ESTIMATE', 'CREDIT_NOTE'] as const;
 const STATUS_TABS = ['ALL', 'PAID', 'PARTIAL', 'UNPAID'] as const;
-const PAY_MODES = ['CASH', 'UPI', 'CARD', 'BANK_TRANSFER', 'CHEQUE'] as const;
+const PAY_MODES = ['CASH', 'UPI', 'BANK_TRANSFER', 'CHEQUE'] as const;
 
 export function InvoicesScreen() {
   const [typeFilter, setTypeFilter] = useState<(typeof TYPE_TABS)[number]>('ALL');
@@ -45,6 +48,12 @@ export function InvoicesScreen() {
   const [totalText, setTotalText] = useState('');
   const [paidText, setPaidText] = useState('');
   const [qpMode, setQpMode] = useState<(typeof PAY_MODES)[number]>('CASH');
+  const [qpPhoto, setQpPhoto] = useState<{
+    uri: string;
+    dataUrl: string;
+    sizeKb: number;
+  } | null>(null);
+  const [compressingPhoto, setCompressingPhoto] = useState(false);
 
   const queryString = buildDateQueryString(datePreset, {
     type: typeFilter === 'ALL' ? '' : typeFilter,
@@ -83,9 +92,74 @@ export function InvoicesScreen() {
   const qpPaidPaise = Math.min(qpTotalPaise, Math.max(0, rupeesToPaise(paidText || '0')));
   const qpBalancePaise = Math.max(0, qpTotalPaise - qpPaidPaise);
 
+  async function handlePickQuickPurchasePhoto(useCamera: boolean) {
+    try {
+      if (useCamera) {
+        const perm = await ImagePicker.requestCameraPermissionsAsync();
+        if (!perm.granted) {
+          Alert.alert('Camera Permission', 'Allow camera access to capture bill photos.');
+          return;
+        }
+      } else {
+        const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (!perm.granted) {
+          Alert.alert('Gallery Permission', 'Allow photo library access to pick bill photos.');
+          return;
+        }
+      }
+
+      const picked = useCamera
+        ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 1 })
+        : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 1 });
+
+      if (picked.canceled || !picked.assets?.[0]) return;
+      const asset = picked.assets[0];
+      setCompressingPhoto(true);
+      const actions =
+        asset.width && asset.width > 1400 ? [{ resize: { width: 1400 } }] : [];
+      const manipulated = await manipulateAsync(asset.uri, actions, {
+        compress: 0.7,
+        format: SaveFormat.JPEG,
+        base64: true,
+      });
+
+      if (!manipulated.base64) {
+        throw new Error('Unable to compress selected image.');
+      }
+
+      const sizeKb = Math.max(1, Math.round((manipulated.base64.length * 3) / 4 / 1024));
+      setQpPhoto({
+        uri: manipulated.uri,
+        dataUrl: `data:image/jpeg;base64,${manipulated.base64}`,
+        sizeKb,
+      });
+    } catch (err) {
+      Alert.alert(
+        'Photo Error',
+        err instanceof Error ? err.message : 'Could not load/compress photo'
+      );
+    } finally {
+      setCompressingPhoto(false);
+    }
+  }
+
   const qpMutation = useMutation({
-    mutationFn: () =>
-      apiFetch<InvoiceRecord>('/api/invoices/quick-purchase', {
+    mutationFn: async () => {
+      let billImageUrl = '';
+      let billImagePublicId = '';
+      if (qpPhoto) {
+        const uploaded = await apiFetch<{ url: string; publicId: string }>(
+          '/api/uploads/bill-image',
+          {
+            method: 'POST',
+            body: JSON.stringify({ imageDataUrl: qpPhoto.dataUrl }),
+          }
+        );
+        billImageUrl = uploaded.url;
+        billImagePublicId = uploaded.publicId;
+      }
+
+      return apiFetch<InvoiceRecord>('/api/invoices/quick-purchase', {
         method: 'POST',
         body: JSON.stringify({
           vendorName: vendorName.trim(),
@@ -95,14 +169,18 @@ export function InvoicesScreen() {
           paymentMode: qpMode,
           paymentRef: '',
           notes: 'Quick Purchase (Mobile)',
+          billImageUrl,
+          billImagePublicId,
         }),
-      }),
+      });
+    },
     onSuccess: (created) => {
       setQpOpen(false);
       setVendorName('');
       setVendorBillNo('');
       setTotalText('');
       setPaidText('');
+      setQpPhoto(null);
       setSelected(created);
       void queryClient.invalidateQueries({ queryKey: ['invoices'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
@@ -213,6 +291,7 @@ export function InvoicesScreen() {
                 <Text style={styles.sub}>
                   {inv.customerSnapshot.name} • {formatShortDate(inv.invoiceDate)}
                   {inv.challanNumber ? ` • Chn: ${inv.challanNumber}` : ''}
+                  {inv.billImageUrl ? ' • Photo' : ''}
                 </Text>
                 {inv.balanceDuePaise > 0 && (
                   <Text style={styles.due}>Due: {formatINR(inv.balanceDuePaise)}</Text>
@@ -240,75 +319,114 @@ export function InvoicesScreen() {
 
       <Modal visible={qpOpen} transparent animationType="slide">
         <View style={styles.modalBg}>
-          <View style={styles.modalCard}>
+          <View style={[styles.modalCard, { maxHeight: '90%' }]}>
             <View style={styles.rowBetween}>
               <Text style={styles.modalTitle}>Quick Purchase</Text>
               <TouchableOpacity onPress={() => setQpOpen(false)}>
                 <X size={20} color={theme.colors.text} />
               </TouchableOpacity>
             </View>
-            <Text style={styles.label}>Vendor Name</Text>
-            <TextInput
-              value={vendorName}
-              onChangeText={setVendorName}
-              placeholder="e.g. Wholesale Traders"
-              style={styles.input}
-            />
-            <Text style={styles.label}>Vendor Bill No (Optional)</Text>
-            <TextInput
-              value={vendorBillNo}
-              onChangeText={setVendorBillNo}
-              placeholder="e.g. SUP-412"
-              style={styles.input}
-            />
-            <View style={{ flexDirection: 'row', gap: 10 }}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.label}>Total Amount (₹)</Text>
-                <TextInput
-                  value={totalText}
-                  onChangeText={setTotalText}
-                  keyboardType="decimal-pad"
-                  placeholder="0.00"
-                  style={styles.input}
-                />
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+              <Text style={styles.label}>Vendor Name</Text>
+              <TextInput
+                value={vendorName}
+                onChangeText={setVendorName}
+                placeholder="e.g. Wholesale Traders"
+                style={styles.input}
+              />
+              <Text style={styles.label}>Vendor Bill No (Optional)</Text>
+              <TextInput
+                value={vendorBillNo}
+                onChangeText={setVendorBillNo}
+                placeholder="e.g. SUP-412"
+                style={styles.input}
+              />
+              <View style={{ flexDirection: 'row', gap: 10 }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.label}>Total Amount (₹)</Text>
+                  <TextInput
+                    value={totalText}
+                    onChangeText={setTotalText}
+                    keyboardType="decimal-pad"
+                    placeholder="0.00"
+                    style={styles.input}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.label}>Paid Amount (₹)</Text>
+                  <TextInput
+                    value={paidText}
+                    onChangeText={setPaidText}
+                    keyboardType="decimal-pad"
+                    placeholder="0.00"
+                    style={styles.input}
+                  />
+                </View>
               </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.label}>Paid Amount (₹)</Text>
-                <TextInput
-                  value={paidText}
-                  onChangeText={setPaidText}
-                  keyboardType="decimal-pad"
-                  placeholder="0.00"
-                  style={styles.input}
-                />
+              {qpTotalPaise > 0 && (
+                <Text style={styles.qpBalance}>
+                  Balance Payable: {formatINR(qpBalancePaise)}
+                </Text>
+              )}
+              <Text style={styles.label}>Payment Mode</Text>
+              <View style={styles.typeRow}>
+                {PAY_MODES.map((m) => (
+                  <TouchableOpacity
+                    key={m}
+                    onPress={() => setQpMode(m)}
+                    style={[styles.chip, qpMode === m && styles.chipActive]}
+                  >
+                    <Text style={[styles.chipText, qpMode === m && { color: '#fff' }]}>{m}</Text>
+                  </TouchableOpacity>
+                ))}
               </View>
-            </View>
-            {qpTotalPaise > 0 && (
-              <Text style={styles.qpBalance}>
-                Balance Payable: {formatINR(qpBalancePaise)}
-              </Text>
-            )}
-            <Text style={styles.label}>Payment Mode</Text>
-            <View style={styles.typeRow}>
-              {PAY_MODES.map((m) => (
+
+              <Text style={styles.label}>Bill Photo (Optional • Compressed to Cloudinary)</Text>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
                 <TouchableOpacity
-                  key={m}
-                  onPress={() => setQpMode(m)}
-                  style={[styles.chip, qpMode === m && styles.chipActive]}
+                  onPress={() => void handlePickQuickPurchasePhoto(true)}
+                  disabled={compressingPhoto}
+                  style={styles.photoBtn}
                 >
-                  <Text style={[styles.chipText, qpMode === m && { color: '#fff' }]}>{m}</Text>
+                  <Camera size={14} color={theme.colors.primary} />
+                  <Text style={styles.photoBtnText}>Camera</Text>
                 </TouchableOpacity>
-              ))}
-            </View>
-            <TouchableOpacity
-              onPress={() => qpMutation.mutate()}
-              disabled={qpMutation.isPending}
-              style={styles.saveBtn}
-            >
-              <Text style={styles.saveBtnText}>
-                {qpMutation.isPending ? 'Saving...' : 'Save Quick Purchase'}
-              </Text>
-            </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => void handlePickQuickPurchasePhoto(false)}
+                  disabled={compressingPhoto}
+                  style={styles.photoBtn}
+                >
+                  <ImageIcon size={14} color={theme.colors.primary} />
+                  <Text style={styles.photoBtnText}>Gallery</Text>
+                </TouchableOpacity>
+                {compressingPhoto && (
+                  <ActivityIndicator size="small" color={theme.colors.primary} />
+                )}
+              </View>
+
+              {qpPhoto && (
+                <View style={styles.photoPreviewRow}>
+                  <Image source={{ uri: qpPhoto.uri }} style={styles.photoThumb} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.photoInfoTitle}>Bill Image Ready</Text>
+                    <Text style={styles.photoInfoSub}>Compressed: ~{qpPhoto.sizeKb} KB</Text>
+                  </View>
+                  <TouchableOpacity onPress={() => setQpPhoto(null)} style={{ padding: 6 }}>
+                    <Trash2 size={16} color={theme.colors.danger} />
+                  </TouchableOpacity>
+                </View>
+              )}
+
+              <TouchableOpacity
+                onPress={() => qpMutation.mutate()}
+                disabled={qpMutation.isPending || compressingPhoto}
+                style={styles.saveBtn}
+              >
+                <Text style={styles.saveBtnText}>
+                  {qpMutation.isPending ? 'Saving...' : 'Save Quick Purchase'}
+                </Text>
+              </TouchableOpacity>
+            </ScrollView>
           </View>
         </View>
       </Modal>
@@ -318,6 +436,7 @@ export function InvoicesScreen() {
         invoice={selected}
         profile={profileQuery.data}
         onClose={() => setSelected(null)}
+        onInvoiceUpdated={(updated) => setSelected(updated)}
       />
     </View>
   );
@@ -410,4 +529,30 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   saveBtnText: { color: '#fff', fontWeight: '800', fontSize: 14 },
+  photoBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.primarySoft,
+  },
+  photoBtnText: { fontSize: 12, fontWeight: '800', color: theme.colors.primary },
+  photoPreviewRow: {
+    marginTop: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 8,
+    borderRadius: 10,
+    backgroundColor: '#f9fafb',
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+  },
+  photoThumb: { width: 48, height: 48, borderRadius: 6, backgroundColor: '#e5e7eb' },
+  photoInfoTitle: { fontSize: 12, fontWeight: '800', color: theme.colors.text },
+  photoInfoSub: { fontSize: 11, fontWeight: '700', color: theme.colors.success },
 });

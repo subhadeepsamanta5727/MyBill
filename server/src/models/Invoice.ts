@@ -6,6 +6,7 @@ export interface IInvoiceLine {
   itemName: string;
   sku: string;
   hsnCode: string;
+  serialNumber?: string;
   unitUsed: 'BASE' | 'SECONDARY';
   unitLabel: string;
   enteredQty: number;
@@ -76,6 +77,8 @@ export interface IInvoice extends Document {
   paymentMode: PaymentMode;
   isQuickSale?: boolean;
   challanNumber?: string;
+  billImageUrl?: string;
+  billImagePublicId?: string;
   notes: string;
   customerSignatureDataUrl: string;
   sourceEstimateId?: Types.ObjectId;
@@ -91,6 +94,7 @@ const invoiceLineSchema = new Schema<IInvoiceLine>(
     itemName: { type: String, required: true },
     sku: { type: String, default: '' },
     hsnCode: { type: String, default: '' },
+    serialNumber: { type: String, default: '' },
     unitUsed: { type: String, enum: ['BASE', 'SECONDARY'], required: true },
     unitLabel: { type: String, required: true },
     enteredQty: { type: Number, required: true },
@@ -186,6 +190,8 @@ const invoiceSchema = new Schema<IInvoice>(
     },
     isQuickSale: { type: Boolean, default: false },
     challanNumber: { type: String, default: '', trim: true },
+    billImageUrl: { type: String, default: '', trim: true },
+    billImagePublicId: { type: String, default: '', trim: true },
     notes: { type: String, default: '' },
     customerSignatureDataUrl: { type: String, default: '' },
     sourceEstimateId: { type: Schema.Types.ObjectId, ref: 'Invoice' },

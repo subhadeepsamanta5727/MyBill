@@ -1,9 +1,13 @@
 import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Camera,
   CheckCircle2,
+  Eye,
+  Image as ImageIcon,
   Printer,
   RotateCcw,
+  Trash2,
   UserPlus,
   Zap,
 } from 'lucide-react';
@@ -24,13 +28,17 @@ import {
 import { PartyAutocomplete } from './PartyAutocomplete';
 import { PrintInvoiceModal } from './PrintInvoiceModal';
 import type { InvoiceRecord } from './UpiQrModal';
+import {
+  compressBillImageFile,
+  formatFileSize,
+  type CompressedBillImage,
+} from '../../utils/imageCompress';
 
-type QuickPurPayMode = 'CASH' | 'UPI' | 'CARD' | 'BANK_TRANSFER' | 'CHEQUE';
+type QuickPurPayMode = 'CASH' | 'UPI' | 'BANK_TRANSFER' | 'CHEQUE';
 
 const QUICK_PAY_MODES: { id: QuickPurPayMode; label: string }[] = [
   { id: 'CASH', label: 'Cash' },
   { id: 'UPI', label: 'UPI' },
-  { id: 'CARD', label: 'Card' },
   { id: 'BANK_TRANSFER', label: 'Bank Transfer' },
   { id: 'CHEQUE', label: 'Cheque' },
 ];
@@ -51,6 +59,12 @@ export function QuickPurchasePanel() {
   const [notes, setNotes] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
+  const [compressedPhoto, setCompressedPhoto] = useState<CompressedBillImage | null>(null);
+  const [compressingPhoto, setCompressingPhoto] = useState(false);
+  const [previewPhotoModal, setPreviewPhotoModal] = useState<{
+    url: string;
+    title: string;
+  } | null>(null);
 
   const [lastSavedInvoice, setLastSavedInvoice] = useState<InvoiceRecord | null>(null);
   const [printState, setPrintState] = useState<{
@@ -81,6 +95,11 @@ export function QuickPurchasePanel() {
   const { data: recentPurchases = [] } = useQuery({
     queryKey: ['invoices', 'PURCHASE', 'quick-recent'],
     queryFn: () => apiFetch<InvoiceRecord[]>('/api/invoices?type=PURCHASE'),
+  });
+
+  const { data: cloudinaryStatus } = useQuery({
+    queryKey: ['cloudinary-status'],
+    queryFn: () => apiFetch<{ configured: boolean; folder: string }>('/api/uploads/cloudinary-status'),
   });
 
   const vendorList = useMemo(() => {
@@ -160,7 +179,24 @@ export function QuickPurchasePanel() {
     setPaidRupees('');
     setPaymentRef('');
     setNotes('');
+    setCompressedPhoto(null);
     setErrorMsg('');
+  };
+
+  const handleBillImageSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setErrorMsg('');
+    setCompressingPhoto(true);
+    try {
+      const compressed = await compressBillImageFile(file);
+      setCompressedPhoto(compressed);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to compress image');
+    } finally {
+      setCompressingPhoto(false);
+    }
   };
 
   const saveQuickPurchaseMutation = useMutation({
@@ -176,6 +212,20 @@ export function QuickPurchasePanel() {
       const safeTime = invoiceTime || getCurrentLocalTime();
       const combined = new Date(`${safeDate}T${safeTime}:00`);
 
+      let billImageUrl = '';
+      let billImagePublicId = '';
+      if (compressedPhoto) {
+        const uploaded = await apiFetch<{ url: string; publicId: string }>(
+          '/api/uploads/bill-image',
+          {
+            method: 'POST',
+            body: JSON.stringify({ imageDataUrl: compressedPhoto.dataUrl }),
+          }
+        );
+        billImageUrl = uploaded.url;
+        billImagePublicId = uploaded.publicId;
+      }
+
       return apiFetch<InvoiceRecord>('/api/invoices/quick-purchase', {
         method: 'POST',
         body: JSON.stringify({
@@ -189,6 +239,8 @@ export function QuickPurchasePanel() {
           paymentMode,
           paymentRef,
           notes,
+          billImageUrl,
+          billImagePublicId,
         }),
       });
     },
@@ -516,6 +568,90 @@ export function QuickPurchasePanel() {
                 />
               </div>
             </div>
+            {/* Optional Compressed Supplier Bill Photo (Cloudinary) */}
+            <div className="rounded-xl border border-dashed border-red-200 bg-red-50/20 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-neutral-800">
+                    <ImageIcon className="h-3.5 w-3.5 text-red-600" />
+                    Supplier Bill Photo (Optional)
+                  </div>
+                  <p className="text-[11px] text-neutral-500">
+                    Auto-compressed before uploading to Cloudinary
+                  </p>
+                </div>
+
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-50">
+                  <Camera className="h-3.5 w-3.5" />
+                  {compressingPhoto
+                    ? 'Compressing...'
+                    : compressedPhoto
+                      ? 'Replace Photo'
+                      : 'Upload Photo'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleBillImageSelect}
+                    disabled={compressingPhoto}
+                    className="sr-only"
+                  />
+                </label>
+              </div>
+
+              {compressedPhoto && (
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-100 bg-white p-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <img
+                      src={compressedPhoto.dataUrl}
+                      alt="Compressed supplier bill preview"
+                      className="h-12 w-12 rounded-md border border-neutral-200 object-cover"
+                    />
+                    <div className="min-w-0 text-[11px]">
+                      <div className="truncate font-bold text-neutral-900">
+                        {compressedPhoto.filename}
+                      </div>
+                      <div className="font-semibold text-emerald-700 tabular-nums">
+                        Compressed: {formatFileSize(compressedPhoto.originalBytes)} →{' '}
+                        {formatFileSize(compressedPhoto.compressedBytes)} ({compressedPhoto.width}×
+                        {compressedPhoto.height})
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPreviewPhotoModal({
+                          url: compressedPhoto.dataUrl,
+                          title: `Compressed Bill Photo (${formatFileSize(compressedPhoto.compressedBytes)})`,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 rounded border border-red-200 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-50"
+                    >
+                      <Eye className="h-3 w-3" />
+                      Preview
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCompressedPhoto(null)}
+                      className="inline-flex items-center gap-1 rounded border border-red-200 px-2 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-50"
+                      title="Remove attached photo"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {compressedPhoto && cloudinaryStatus && !cloudinaryStatus.configured && (
+                <p className="mt-2 text-[11px] font-semibold text-amber-700">
+                  Cloudinary credentials are not set yet in <code>server/.env</code>{' '}
+                  (<code>CLOUDINARY_CLOUD_NAME</code>, <code>CLOUDINARY_API_KEY</code>,{' '}
+                  <code>CLOUDINARY_API_SECRET</code>).
+                </p>
+              )}
+            </div>
           </div>
 
           {errorMsg && (
@@ -653,6 +789,21 @@ export function QuickPurchasePanel() {
                             : 'PAID'}
                         </div>
                       </div>
+                      {inv.billImageUrl && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewPhotoModal({
+                              url: inv.billImageUrl!,
+                              title: `${inv.invoiceNumber} — Supplier Bill Photo`,
+                            })
+                          }
+                          title="View Uploaded Bill Photo"
+                          className="rounded border border-red-200 p-1.5 text-red-700 hover:bg-red-600 hover:text-white"
+                        >
+                          <ImageIcon className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() =>
@@ -799,6 +950,35 @@ export function QuickPurchasePanel() {
             </button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(previewPhotoModal)}
+        onClose={() => setPreviewPhotoModal(null)}
+        title={previewPhotoModal?.title ?? 'Supplier Bill Photo'}
+        maxWidthClass="max-w-2xl"
+      >
+        {previewPhotoModal && (
+          <div className="space-y-3 text-center">
+            <img
+              src={previewPhotoModal.url}
+              alt={previewPhotoModal.title}
+              className="mx-auto max-h-[70vh] rounded-lg border border-neutral-200 object-contain"
+            />
+            {/^https?:\/\//i.test(previewPhotoModal.url) && (
+              <div className="text-right">
+                <a
+                  href={previewPhotoModal.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-block rounded-lg border border-red-200 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-50"
+                >
+                  Open Original in New Tab
+                </a>
+              </div>
+            )}
+          </div>
+        )}
       </Modal>
     </div>
   );

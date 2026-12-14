@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRightLeft, IndianRupee, Printer, Search } from 'lucide-react';
+import { ArrowRightLeft, Image as ImageIcon, IndianRupee, Printer, Search } from 'lucide-react';
 import { formatINR, type BusinessProfileDto, type InvoiceType } from '@mybill/shared';
 import { apiFetch } from '../../api/client';
 import {
@@ -10,6 +10,7 @@ import {
   PaginationBar,
   type DatePreset,
 } from '../common/ListFilterPagination';
+import { Modal } from '../common/Modal';
 import { PrintInvoiceModal } from './PrintInvoiceModal';
 import { UpiQrModal, type InvoiceRecord } from './UpiQrModal';
 
@@ -35,6 +36,7 @@ export function InvoiceListTable({
     invoice: InvoiceRecord;
     format: 'A4' | 'THERMAL';
   } | null>(null);
+  const [photoPreview, setPhotoPreview] = useState<{ url: string; title: string } | null>(null);
   const [feedback, setFeedback] = useState('');
 
   useEffect(() => {
@@ -260,6 +262,22 @@ export function InvoiceListTable({
                           Pay Now
                         </button>
                       )}
+                      {inv.billImageUrl && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPhotoPreview({
+                              url: inv.billImageUrl!,
+                              title: `${inv.invoiceNumber} — Supplier Bill Photo`,
+                            })
+                          }
+                          className="rounded border border-red-200 bg-red-50 px-2 py-1 text-[10px] font-semibold text-red-700 hover:bg-red-100"
+                          title="View Uploaded Bill Photo"
+                        >
+                          <ImageIcon className="inline h-3 w-3 mr-1" />
+                          Photo
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() =>
@@ -309,6 +327,33 @@ export function InvoiceListTable({
         }
         onClose={() => setPrintState(null)}
       />
+
+      <Modal
+        open={Boolean(photoPreview)}
+        onClose={() => setPhotoPreview(null)}
+        title={photoPreview?.title ?? 'Bill Photo'}
+        maxWidthClass="max-w-2xl"
+      >
+        {photoPreview && (
+          <div className="space-y-3 text-center">
+            <img
+              src={photoPreview.url}
+              alt={photoPreview.title}
+              className="mx-auto max-h-[70vh] rounded-lg border border-neutral-200 object-contain"
+            />
+            <div className="text-right">
+              <a
+                href={photoPreview.url}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-block rounded-lg border border-red-200 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-50"
+              >
+                Open Original in New Tab
+              </a>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

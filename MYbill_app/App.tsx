@@ -6,7 +6,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { Calculator, FilePlus2, Home, Menu, Search } from 'lucide-react-native';
+import { Calculator, Home, Menu, Search, Users } from 'lucide-react-native';
 import { queryClient } from './src/api/client';
 import { DashboardScreen } from './src/screens/DashboardScreen';
 import { ExpensesScreen } from './src/screens/ExpensesScreen';
@@ -16,6 +16,7 @@ import { LoginScreen } from './src/screens/LoginScreen';
 import { MoreHubScreen } from './src/screens/MoreHubScreen';
 import { NewBillScreen } from './src/screens/NewBillScreen';
 import { PartiesScreen } from './src/screens/PartiesScreen';
+import { PartyLedgerScreen } from './src/screens/PartyLedgerScreen';
 import { PaymentsScreen } from './src/screens/PaymentsScreen';
 import { PriceCheckScreen } from './src/screens/PriceCheckScreen';
 import { QuickSaleScreen } from './src/screens/QuickSaleScreen';
@@ -26,6 +27,11 @@ import { theme } from './src/theme';
 
 const Tab = createBottomTabNavigator();
 const MoreStack = createNativeStackNavigator();
+const RootStack = createNativeStackNavigator();
+
+function CustomersTabScreen() {
+  return <PartiesScreen showTabHeader />;
+}
 
 function MoreNavigator() {
   return (
@@ -37,6 +43,7 @@ function MoreNavigator() {
       }}
     >
       <MoreStack.Screen name="MoreHub" component={MoreHubScreen} options={{ title: 'MyBill Menu' }} />
+      <MoreStack.Screen name="NewBill" component={NewBillScreen} options={{ headerShown: false }} />
       <MoreStack.Screen name="Invoices" component={InvoicesScreen} options={{ title: 'Bills & Purchases' }} />
       <MoreStack.Screen name="Items" component={ItemsScreen} options={{ title: 'Items & Stock' }} />
       <MoreStack.Screen name="Parties" component={PartiesScreen} options={{ title: 'Parties' }} />
@@ -45,6 +52,68 @@ function MoreNavigator() {
       <MoreStack.Screen name="Reports" component={ReportsScreen} options={{ title: 'Reports & Cash' }} />
       <MoreStack.Screen name="Settings" component={SettingsScreen} options={{ title: 'Settings' }} />
     </MoreStack.Navigator>
+  );
+}
+
+function MainTabs() {
+  return (
+    <Tab.Navigator
+      initialRouteName="QuickSale"
+      screenOptions={{
+        headerShown: false,
+        tabBarActiveTintColor: theme.colors.primary,
+        tabBarInactiveTintColor: theme.colors.textMuted,
+        tabBarStyle: {
+          borderTopColor: theme.colors.border,
+          backgroundColor: '#fff',
+          height: 60,
+          paddingBottom: 6,
+          paddingTop: 6,
+        },
+        tabBarLabelStyle: { fontSize: 11, fontWeight: '700' },
+      }}
+    >
+      <Tab.Screen
+        name="QuickSale"
+        component={QuickSaleScreen}
+        options={{
+          title: 'Quick Sale',
+          tabBarIcon: ({ color, size }) => <Calculator size={size} color={color} />,
+        }}
+      />
+      <Tab.Screen
+        name="Dashboard"
+        component={DashboardScreen}
+        options={{
+          title: 'Home',
+          tabBarIcon: ({ color, size }) => <Home size={size} color={color} />,
+        }}
+      />
+      <Tab.Screen
+        name="Customers"
+        component={CustomersTabScreen}
+        options={{
+          title: 'Customers',
+          tabBarIcon: ({ color, size }) => <Users size={size} color={color} />,
+        }}
+      />
+      <Tab.Screen
+        name="PriceCheck"
+        component={PriceCheckScreen}
+        options={{
+          title: 'Price Check',
+          tabBarIcon: ({ color, size }) => <Search size={size} color={color} />,
+        }}
+      />
+      <Tab.Screen
+        name="More"
+        component={MoreNavigator}
+        options={{
+          title: 'More',
+          tabBarIcon: ({ color, size }) => <Menu size={size} color={color} />,
+        }}
+      />
+    </Tab.Navigator>
   );
 }
 
@@ -69,63 +138,19 @@ function RootNavigator() {
 
   return (
     <NavigationContainer>
-      <Tab.Navigator
-        initialRouteName="QuickSale"
-        screenOptions={{
-          headerShown: false,
-          tabBarActiveTintColor: theme.colors.primary,
-          tabBarInactiveTintColor: theme.colors.textMuted,
-          tabBarStyle: {
-            borderTopColor: theme.colors.border,
-            backgroundColor: '#fff',
-            height: 60,
-            paddingBottom: 6,
-            paddingTop: 6,
-          },
-          tabBarLabelStyle: { fontSize: 11, fontWeight: '700' },
-        }}
-      >
-        <Tab.Screen
-          name="QuickSale"
-          component={QuickSaleScreen}
+      <RootStack.Navigator>
+        <RootStack.Screen name="MainTabs" component={MainTabs} options={{ headerShown: false }} />
+        <RootStack.Screen
+          name="PartyLedger"
+          component={PartyLedgerScreen}
           options={{
-            title: 'Quick Sale',
-            tabBarIcon: ({ color, size }) => <Calculator size={size} color={color} />,
+            title: 'Party Ledger',
+            headerStyle: { backgroundColor: theme.colors.primary },
+            headerTintColor: '#fff',
+            headerTitleStyle: { fontWeight: '800' },
           }}
         />
-        <Tab.Screen
-          name="Dashboard"
-          component={DashboardScreen}
-          options={{
-            title: 'Home',
-            tabBarIcon: ({ color, size }) => <Home size={size} color={color} />,
-          }}
-        />
-        <Tab.Screen
-          name="NewBill"
-          component={NewBillScreen}
-          options={{
-            title: 'New Bill',
-            tabBarIcon: ({ color, size }) => <FilePlus2 size={size} color={color} />,
-          }}
-        />
-        <Tab.Screen
-          name="PriceCheck"
-          component={PriceCheckScreen}
-          options={{
-            title: 'Price Check',
-            tabBarIcon: ({ color, size }) => <Search size={size} color={color} />,
-          }}
-        />
-        <Tab.Screen
-          name="More"
-          component={MoreNavigator}
-          options={{
-            title: 'More',
-            tabBarIcon: ({ color, size }) => <Menu size={size} color={color} />,
-          }}
-        />
-      </Tab.Navigator>
+      </RootStack.Navigator>
     </NavigationContainer>
   );
 }

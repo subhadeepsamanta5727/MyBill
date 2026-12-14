@@ -11,6 +11,8 @@ export interface IExpense extends Document {
   gstPaise: number;
   paymentMode: 'CASH' | 'UPI' | 'BANK_TRANSFER' | 'CARD' | 'CHEQUE';
   referenceNo: string;
+  proofImageUrl?: string;
+  proofImagePublicId?: string;
   notes: string;
   createdBy?: Types.ObjectId;
   createdAt: Date;
@@ -47,6 +49,8 @@ const expenseSchema = new Schema<IExpense>(
       default: 'UPI',
     },
     referenceNo: { type: String, default: '', trim: true },
+    proofImageUrl: { type: String, default: '', trim: true },
+    proofImagePublicId: { type: String, default: '', trim: true },
     notes: { type: String, default: '', trim: true },
     createdBy: { type: Schema.Types.ObjectId, ref: 'User' },
   },

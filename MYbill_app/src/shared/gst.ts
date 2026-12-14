@@ -8,6 +8,7 @@ export interface GstLineInput {
   itemName: string;
   sku?: string;
   hsnCode?: string;
+  serialNumber?: string;
   unitUsed: UnitUsed;
   baseUnit: string;
   secondaryUnit?: string;

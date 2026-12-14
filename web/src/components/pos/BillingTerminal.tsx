@@ -4,6 +4,7 @@ import {
   AlertCircle,
   CheckCircle2,
   Plus,
+  QrCode,
   RotateCcw,
   Trash2,
   TrendingUp,
@@ -24,7 +25,13 @@ import {
 } from '@mybill/shared';
 import { apiFetch } from '../../api/client';
 import { Modal } from '../common/Modal';
+import {
+  ProofImageField,
+  needsPaymentProof,
+  uploadProofImageIfPresent,
+} from '../common/ProofImageField';
 import { SignaturePad } from '../common/SignaturePad';
+import type { CompressedBillImage } from '../../utils/imageCompress';
 import { useGlobalShortcuts } from '../../hooks/useGlobalShortcuts';
 import {
   getCurrentLocalTime,
@@ -37,6 +44,7 @@ import {
 import { CategoryAutocomplete } from './CategoryAutocomplete';
 import { PartyAutocomplete } from './PartyAutocomplete';
 import { PrintInvoiceModal } from './PrintInvoiceModal';
+import { QuickUpiQrModal } from './QuickUpiQrModal';
 import { RowItemAutocomplete } from './RowItemAutocomplete';
 import type { InvoiceRecord } from './UpiQrModal';
 
@@ -46,7 +54,7 @@ const SALE_TABS: { type: InvoiceType; label: string }[] = [
   { type: 'CREDIT_NOTE', label: 'Credit Note (Return)' },
 ];
 
-const PAY_MODES: PaymentMode[] = ['CASH', 'UPI', 'CARD', 'BANK_TRANSFER', 'CHEQUE', 'CREDIT'];
+const PAY_MODES: PaymentMode[] = ['CASH', 'UPI', 'BANK_TRANSFER', 'CHEQUE', 'CREDIT'];
 
 interface BillingTerminalProps {
   section: 'SALE' | 'PURCHASE';
@@ -63,6 +71,8 @@ export function BillingTerminal({ section }: BillingTerminalProps) {
   } | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
   const [newRowCategory, setNewRowCategory] = useState('');
+  const [showUpiQrModal, setShowUpiQrModal] = useState(false);
+  const [proofPhoto, setProofPhoto] = useState<CompressedBillImage | null>(null);
   const [showNewPartyModal, setShowNewPartyModal] = useState(false);
   const [newPartyNotice, setNewPartyNotice] = useState('');
   const [newPartyError, setNewPartyError] = useState('');
@@ -328,6 +338,10 @@ export function BillingTerminal({ section }: BillingTerminalProps) {
       const safeTime = invoiceTime || getCurrentLocalTime();
       const combinedDate = new Date(`${safeDate}T${safeTime}:00`);
 
+      const proof = needsPaymentProof(paymentMode)
+        ? await uploadProofImageIfPresent(proofPhoto)
+        : { url: '', publicId: '' };
+
       return apiFetch<InvoiceRecord>('/api/invoices', {
         method: 'POST',
         body: JSON.stringify({
@@ -345,6 +359,7 @@ export function BillingTerminal({ section }: BillingTerminalProps) {
             discountMode: l.discountMode,
             discountPaise: l.discountPaise,
             discountPercent: l.discountPercent,
+            serialNumber: l.showSerialInput ? (l.serialNumber ?? '').trim() : '',
           })),
           billDiscountMode,
           billDiscountPaise,
@@ -355,6 +370,8 @@ export function BillingTerminal({ section }: BillingTerminalProps) {
           paymentMode,
           enableRoundOff,
           challanNumber: showChallanNumberField ? challanNumber.trim() : '',
+          billImageUrl: proof.url,
+          billImagePublicId: proof.publicId,
           notes,
           customerSignatureDataUrl,
         }),
@@ -384,6 +401,7 @@ export function BillingTerminal({ section }: BillingTerminalProps) {
         : defaultParty?.stateCode ?? sellerStateCode;
       resetCart(defaultParty?._id ?? '', defaultState);
       setNewRowCategory('');
+      setProofPhoto(null);
       if (section === 'PURCHASE') setInvoiceType('PURCHASE');
     },
     onError: (err: Error) => {
@@ -558,23 +576,39 @@ export function BillingTerminal({ section }: BillingTerminalProps) {
           )}
 
           {invoiceType !== 'ESTIMATE' && (
-            <select
-              value={paymentMode}
-              onChange={(e) => {
-                const mode = e.target.value as PaymentMode;
-                setPaymentMode(mode);
-                setFullReceivedChecked(mode !== 'CREDIT' && mode !== 'UPI');
-              }}
-              aria-label="Payment Mode"
-              title="Payment Mode"
-              className="rounded-lg border border-red-300 bg-red-50/70 px-2.5 py-1.5 text-xs font-bold text-red-800 outline-none focus:border-red-600"
-            >
-              {PAY_MODES.map((m) => (
-                <option key={m} value={m}>
-                  Pay: {m.replace('_', ' ')}
-                </option>
-              ))}
-            </select>
+            <div className="flex items-center gap-1.5">
+              <select
+                value={paymentMode}
+                onChange={(e) => {
+                  const mode = e.target.value as PaymentMode;
+                  setPaymentMode(mode);
+                  setFullReceivedChecked(mode !== 'CREDIT');
+                  if (mode === 'UPI' && section !== 'PURCHASE') {
+                    setShowUpiQrModal(true);
+                  }
+                }}
+                aria-label="Payment Mode"
+                title="Payment Mode"
+                className="rounded-lg border border-red-300 bg-red-50/70 px-2.5 py-1.5 text-xs font-bold text-red-800 outline-none focus:border-red-600"
+              >
+                {PAY_MODES.map((m) => (
+                  <option key={m} value={m}>
+                    Pay: {m.replace('_', ' ')}
+                  </option>
+                ))}
+              </select>
+              {paymentMode === 'UPI' && section !== 'PURCHASE' && (
+                <button
+                  type="button"
+                  onClick={() => setShowUpiQrModal(true)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-red-300 bg-red-600 px-2.5 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-red-700"
+                  title="Show UPI Payment QR"
+                >
+                  <QrCode className="h-3.5 w-3.5" />
+                  QR
+                </button>
+              )}
+            </div>
           )}
         </div>
       </div>
@@ -636,6 +670,18 @@ export function BillingTerminal({ section }: BillingTerminalProps) {
                         }
                         onSelect={(picked) => replaceLineItem(line.uid, picked)}
                       />
+                      {line.showSerialInput && (
+                        <input
+                          type="text"
+                          value={line.serialNumber ?? ''}
+                          onChange={(e) =>
+                            updateLine(line.uid, { serialNumber: e.target.value })
+                          }
+                          placeholder="Enter Serial No. (e.g. SN-101, SN-102)"
+                          aria-label={`Serial number for ${line.item.name}`}
+                          className="mt-1.5 w-full rounded border border-red-300 bg-red-50/40 px-2 py-1 text-xs font-bold text-neutral-900 placeholder:font-normal placeholder:text-neutral-400 outline-none focus:border-red-600 focus:bg-white"
+                        />
+                      )}
                     </td>
                     <td className="px-3 py-2">
                       {line.item.secondaryUnit ? (
@@ -794,15 +840,34 @@ export function BillingTerminal({ section }: BillingTerminalProps) {
                     <td className="px-3 py-2 text-right font-bold text-red-700 tabular-nums">
                       {calc ? formatINR(calc.lineTotalPaise) : '₹0.00'}
                     </td>
-                    <td className="px-2 py-2 text-center">
-                      <button
-                        type="button"
-                        onClick={() => removeLine(line.uid)}
-                        className="rounded p-1 text-neutral-400 hover:bg-red-50 hover:text-red-600"
-                        title="Remove line"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+                    <td className="px-2 py-2 text-center whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1.5">
+                        <label
+                          className="inline-flex cursor-pointer items-center gap-1 rounded border border-red-200 bg-red-50/50 px-1.5 py-0.5 text-[10px] font-bold text-red-700 hover:bg-red-100"
+                          title="Add Serial Number"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={Boolean(line.showSerialInput)}
+                            onChange={(e) =>
+                              updateLine(line.uid, {
+                                showSerialInput: e.target.checked,
+                                ...(e.target.checked ? {} : { serialNumber: '' }),
+                              })
+                            }
+                            className="h-3 w-3 accent-red-600"
+                          />
+                          Sr
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => removeLine(line.uid)}
+                          className="rounded p-1 text-neutral-400 hover:bg-red-50 hover:text-red-600"
+                          title="Remove line"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -1209,6 +1274,19 @@ export function BillingTerminal({ section }: BillingTerminalProps) {
                       {formatINR(balancePaise)}
                     </span>
                   </div>
+
+                  {needsPaymentProof(paymentMode) && (
+                    <ProofImageField
+                      value={proofPhoto}
+                      onChange={setProofPhoto}
+                      label={
+                        paymentMode === 'CHEQUE'
+                          ? 'Cheque Photo (Optional)'
+                          : 'Bank Transfer Proof (Optional)'
+                      }
+                      onError={setErrorMsg}
+                    />
+                  )}
                 </div>
               )}
 
@@ -1242,6 +1320,33 @@ export function BillingTerminal({ section }: BillingTerminalProps) {
           setPrintState((prev) => (prev ? { ...prev, format } : null))
         }
         onClose={() => setPrintState(null)}
+      />
+
+      <QuickUpiQrModal
+        open={showUpiQrModal && section !== 'PURCHASE' && invoiceType !== 'ESTIMATE'}
+        onClose={() => setShowUpiQrModal(false)}
+        upiId={profile?.upiId}
+        payeeName={profile?.upiPayeeName}
+        tradeName={profile?.tradeName}
+        amountPaise={
+          effectivePaidPaise > 0 ? effectivePaidPaise : taxSummary.grandTotalPaise
+        }
+        referenceLabel={invoiceType === 'CREDIT_NOTE' ? 'CREDIT-NOTE' : 'SALE-BILL'}
+        note={notes || 'Sale Bill Payment'}
+        onConfirmAction={
+          lines.length > 0
+            ? () => {
+                setShowUpiQrModal(false);
+                handleSubmitBill();
+              }
+            : undefined
+        }
+        confirmLabel={
+          taxSummary.grandTotalPaise > 0
+            ? `Done • Save ${invoiceType === 'CREDIT_NOTE' ? 'Credit Note' : 'Sale'}`
+            : undefined
+        }
+        confirmDisabled={saveMutation.isPending || lines.length === 0}
       />
 
       {/* Quick Add New Customer / Supplier Modal */}

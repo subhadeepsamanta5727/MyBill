@@ -13,10 +13,17 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { Check, Delete, QrCode, Trash2, X } from 'lucide-react-native';
+import { Check, Delete, QrCode, Trash2, UserPlus, X } from 'lucide-react-native';
 import QRCode from 'react-native-qrcode-svg';
 import { apiFetch, queryClient } from '../api/client';
 import { InvoiceDetailModal } from '../components/InvoiceDetailModal';
+import { PartyFormModal } from '../components/PartyFormModal';
+import {
+  ProofImagePicker,
+  needsMobilePaymentProof,
+  uploadMobileProofPhoto,
+  type CompressedMobilePhoto,
+} from '../components/ProofImagePicker';
 import { buildUpiUri, formatINR, parseQuickSaleExpression, rupeesToPaise } from '../shared';
 import { theme } from '../theme';
 import type { BusinessProfileDto, InvoiceRecord, PartyRecord } from '../types/api';
@@ -28,7 +35,7 @@ interface QuickLine {
   amountPaise: number;
 }
 
-const MODES = ['CASH', 'UPI', 'CARD', 'BANK_TRANSFER', 'CHEQUE'] as const;
+const MODES = ['CASH', 'UPI', 'BANK_TRANSFER', 'CHEQUE'] as const;
 
 export function QuickSaleScreen() {
   const [expr, setExpr] = useState('');
@@ -41,8 +48,10 @@ export function QuickSaleScreen() {
   const [paidInput, setPaidInput] = useState('');
   const [paymentMode, setPaymentMode] = useState<(typeof MODES)[number]>('CASH');
   const [upiQrVisible, setUpiQrVisible] = useState(false);
+  const [proofPhoto, setProofPhoto] = useState<CompressedMobilePhoto | null>(null);
   const [selectedParty, setSelectedParty] = useState<PartyRecord | null>(null);
   const [partyModalVisible, setPartyModalVisible] = useState(false);
+  const [addCustomerVisible, setAddCustomerVisible] = useState(false);
   const [partySearch, setPartySearch] = useState('');
 
   const [savedInvoice, setSavedInvoice] = useState<InvoiceRecord | null>(null);
@@ -141,8 +150,11 @@ export function QuickSaleScreen() {
   }
 
   const saveMutation = useMutation({
-    mutationFn: (payload: { partyId?: string }) =>
-      apiFetch<InvoiceRecord>('/api/invoices/quick-sale', {
+    mutationFn: async (payload: { partyId?: string }) => {
+      const proof = needsMobilePaymentProof(paymentMode)
+        ? await uploadMobileProofPhoto(proofPhoto)
+        : { url: '', publicId: '' };
+      return apiFetch<InvoiceRecord>('/api/invoices/quick-sale', {
         method: 'POST',
         body: JSON.stringify({
           partyId: payload.partyId,
@@ -155,9 +167,12 @@ export function QuickSaleScreen() {
           paidPaise,
           paymentMode,
           paymentRef: '',
+          billImageUrl: proof.url,
+          billImagePublicId: proof.publicId,
           notes: 'Quick Sale (Mobile)',
         }),
-      }),
+      });
+    },
     onSuccess: (created) => {
       setPreviewVisible(false);
       setUpiQrVisible(false);
@@ -169,6 +184,7 @@ export function QuickSaleScreen() {
       setPaidInput('');
       setReceivedFull(true);
       setPaymentMode('CASH');
+      setProofPhoto(null);
       setSelectedParty(null);
       void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       void queryClient.invalidateQueries({ queryKey: ['invoices'] });
@@ -449,6 +465,18 @@ export function QuickSaleScreen() {
                   })}
                 </View>
 
+                {needsMobilePaymentProof(paymentMode) && (
+                  <ProofImagePicker
+                    value={proofPhoto}
+                    onChange={setProofPhoto}
+                    label={
+                      paymentMode === 'CHEQUE'
+                        ? 'Cheque Photo (Optional)'
+                        : 'Bank Transfer Proof (Optional)'
+                    }
+                  />
+                )}
+
                 <View style={[styles.rowBetween, { marginTop: 12 }]}>
                   <Text style={styles.fieldTitle}>Received Full ({formatINR(grandTotalPaise)})</Text>
                   <Switch
@@ -586,31 +614,77 @@ export function QuickSaleScreen() {
                 <X size={20} color={theme.colors.text} />
               </TouchableOpacity>
             </View>
-            <TextInput
-              value={partySearch}
-              onChangeText={setPartySearch}
-              placeholder="Search customer name or phone..."
-              style={styles.input}
-            />
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <TextInput
+                value={partySearch}
+                onChangeText={setPartySearch}
+                placeholder="Search customer name or phone..."
+                style={[styles.input, { flex: 1 }]}
+              />
+              <TouchableOpacity
+                onPress={() => {
+                  setPartyModalVisible(false);
+                  setAddCustomerVisible(true);
+                }}
+                style={styles.newCustBtn}
+              >
+                <UserPlus size={14} color="#fff" />
+                <Text style={styles.newCustText}>New</Text>
+              </TouchableOpacity>
+            </View>
             <ScrollView style={{ maxHeight: 280, marginTop: 10 }}>
-              {customerList.map((p) => (
+              {customerList.length === 0 ? (
                 <TouchableOpacity
-                  key={p._id}
-                  style={styles.partyOption}
                   onPress={() => {
-                    setSelectedParty(p);
                     setPartyModalVisible(false);
-                    saveMutation.mutate({ partyId: p._id });
+                    setAddCustomerVisible(true);
                   }}
+                  style={styles.emptyAddCustBtn}
                 >
-                  <Text style={styles.partyName}>{p.name}</Text>
-                  <Text style={styles.partyPhone}>{p.phone || 'No phone'}</Text>
+                  <UserPlus size={15} color={theme.colors.primary} />
+                  <Text style={styles.emptyAddCustText}>
+                    {partySearch.trim()
+                      ? `Add "${partySearch.trim()}" as New Customer`
+                      : 'Add New Customer'}
+                  </Text>
                 </TouchableOpacity>
-              ))}
+              ) : (
+                customerList.map((p) => (
+                  <TouchableOpacity
+                    key={p._id}
+                    style={styles.partyOption}
+                    onPress={() => {
+                      setSelectedParty(p);
+                      setPartyModalVisible(false);
+                      saveMutation.mutate({ partyId: p._id });
+                    }}
+                  >
+                    <Text style={styles.partyName}>{p.name}</Text>
+                    <Text style={styles.partyPhone}>{p.phone || 'No phone'}</Text>
+                  </TouchableOpacity>
+                ))
+              )}
             </ScrollView>
           </View>
         </View>
       </Modal>
+
+      <PartyFormModal
+        visible={addCustomerVisible}
+        party={null}
+        initialName={partySearch.trim()}
+        onClose={() => {
+          setAddCustomerVisible(false);
+          setPartyModalVisible(true);
+        }}
+        onSaved={(created) => {
+          setSelectedParty(created);
+          setPartySearch('');
+          setAddCustomerVisible(false);
+          setPartyModalVisible(false);
+          saveMutation.mutate({ partyId: created._id });
+        }}
+      />
 
       {/* Final Generated Bill Receipt */}
       <InvoiceDetailModal
@@ -934,4 +1008,26 @@ const styles = StyleSheet.create({
     backgroundColor: '#059669',
   },
   qrDoneText: { fontSize: 14, fontWeight: '900', color: '#fff' },
+  newCustBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: theme.colors.primary,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 10,
+  },
+  newCustText: { color: '#fff', fontSize: 12, fontWeight: '800' },
+  emptyAddCustBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 12,
+    borderRadius: 10,
+    backgroundColor: theme.colors.primarySoft,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+  },
+  emptyAddCustText: { fontSize: 13, fontWeight: '800', color: theme.colors.primary },
 });

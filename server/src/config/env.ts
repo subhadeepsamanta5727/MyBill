@@ -13,4 +13,10 @@ export const env = {
   jwtSecret: process.env.JWT_SECRET ?? 'mybill-dev-secret-change-in-production',
   corsOrigin: process.env.CORS_ORIGIN ?? 'http://localhost:5173',
   nodeEnv: process.env.NODE_ENV ?? 'development',
+  cloudinary: {
+    cloudName: (process.env.CLOUDINARY_CLOUD_NAME ?? '').trim(),
+    apiKey: (process.env.CLOUDINARY_API_KEY ?? '').trim(),
+    apiSecret: (process.env.CLOUDINARY_API_SECRET ?? '').trim(),
+    folder: (process.env.CLOUDINARY_FOLDER ?? 'mybill/purchases').trim() || 'mybill/purchases',
+  },
 };

@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Alert,
+  Image,
   Modal,
   ScrollView,
   StyleSheet,
@@ -8,20 +9,24 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useMutation } from '@tanstack/react-query';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import QRCode from 'react-native-qrcode-svg';
-import { Printer, Share2, X } from 'lucide-react-native';
+import { Printer, QrCode, Share2, X } from 'lucide-react-native';
+import { apiFetch, queryClient } from '../api/client';
 import { buildUpiUri, formatINR } from '../shared';
 import { theme } from '../theme';
 import type { BusinessProfileDto, InvoiceRecord } from '../types/api';
 import { formatShortDate } from '../utils/datePresets';
+import { UpiQrPopup } from './UpiQrPopup';
 
 interface Props {
   visible: boolean;
   invoice: InvoiceRecord | null;
   profile?: BusinessProfileDto;
   onClose: () => void;
+  onInvoiceUpdated?: (invoice: InvoiceRecord) => void;
 }
 
 function escapeHtml(text: string): string {
@@ -38,7 +43,7 @@ function buildPrintHtml(invoice: InvoiceRecord, profile?: BusinessProfileDto): s
       (line, idx) => `
       <tr>
         <td>${idx + 1}</td>
-        <td>${escapeHtml(line.itemName)}${line.hsnCode ? `<br/><small>HSN: ${escapeHtml(line.hsnCode)}</small>` : ''}</td>
+        <td>${escapeHtml(line.itemName)}${line.serialNumber ? `<br/><strong>S/N: ${escapeHtml(line.serialNumber)}</strong>` : ''}${line.hsnCode ? `<br/><small>HSN: ${escapeHtml(line.hsnCode)}</small>` : ''}</td>
         <td style="text-align:right">${line.enteredQty} ${escapeHtml(line.unitLabel)}</td>
         <td style="text-align:right">${formatINR(line.unitPricePaise)}</td>
         <td style="text-align:right">${formatINR(line.lineTotalPaise)}</td>
@@ -120,13 +125,67 @@ function buildPrintHtml(invoice: InvoiceRecord, profile?: BusinessProfileDto): s
     </html>`;
 }
 
-export function InvoiceDetailModal({ visible, invoice, profile, onClose }: Props) {
+export function InvoiceDetailModal({
+  visible,
+  invoice,
+  profile,
+  onClose,
+  onInvoiceUpdated,
+}: Props) {
+  const [collectQrOpen, setCollectQrOpen] = useState(false);
+
+  const settleUpiMutation = useMutation({
+    mutationFn: async () => {
+      if (!invoice || invoice.balanceDuePaise <= 0) {
+        throw new Error('No balance due to collect');
+      }
+      await apiFetch('/api/payments', {
+        method: 'POST',
+        body: JSON.stringify({
+          direction: 'IN',
+          partyId: invoice.partyId,
+          amountPaise: invoice.balanceDuePaise,
+          discountPaise: 0,
+          mode: 'UPI',
+          referenceNo: `UPI-${invoice.invoiceNumber}`,
+          notes: `UPI payment collected for ${invoice.invoiceNumber}`,
+          allocations: [
+            {
+              invoiceId: invoice._id,
+              allocatedPaise: invoice.balanceDuePaise,
+            },
+          ],
+        }),
+      });
+      return apiFetch<InvoiceRecord>(`/api/invoices/${invoice._id}`);
+    },
+    onSuccess: (updated) => {
+      setCollectQrOpen(false);
+      onInvoiceUpdated?.(updated);
+      void queryClient.invalidateQueries({ queryKey: ['invoices'] });
+      void queryClient.invalidateQueries({ queryKey: ['payments-all'] });
+      void queryClient.invalidateQueries({ queryKey: ['parties-all'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      Alert.alert('Payment Recorded', `${updated.invoiceNumber} marked Paid via UPI.`);
+    },
+    onError: (err) => {
+      Alert.alert(
+        'UPI Settlement Error',
+        err instanceof Error ? err.message : 'Unable to record UPI payment'
+      );
+    },
+  });
+
   if (!invoice) return null;
 
-  const showUpiQr =
+  const canCollectUpi =
     !invoice.isQuickSale &&
-    invoice.invoiceType !== 'PURCHASE' &&
+    invoice.invoiceType === 'SALE' &&
     invoice.paymentStatus !== 'PAID' &&
+    invoice.balanceDuePaise > 0;
+
+  const showUpiQr =
+    canCollectUpi &&
     Boolean(profile?.upiId) &&
     (profile?.showQrOnPrint ?? true) &&
     invoice.grandTotalPaise > 0;
@@ -167,7 +226,15 @@ export function InvoiceDetailModal({ visible, invoice, profile, onClose }: Props
   }
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+    <Modal
+      visible={visible}
+      animationType="slide"
+      transparent
+      onRequestClose={() => {
+        setCollectQrOpen(false);
+        onClose();
+      }}
+    >
       <View style={styles.backdrop}>
         <View style={styles.sheet}>
           <View style={[styles.header, { borderBottomColor: accent }]}>
@@ -177,7 +244,13 @@ export function InvoiceDetailModal({ visible, invoice, profile, onClose }: Props
                 {invoice.invoiceType} • {formatShortDate(invoice.invoiceDate)}
               </Text>
             </View>
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
+            <TouchableOpacity
+              onPress={() => {
+                setCollectQrOpen(false);
+                onClose();
+              }}
+              style={styles.closeBtn}
+            >
               <X size={20} color={theme.colors.text} />
             </TouchableOpacity>
           </View>
@@ -199,6 +272,9 @@ export function InvoiceDetailModal({ visible, invoice, profile, onClose }: Props
                 <View key={`${line.itemId}-${i}`} style={styles.lineRow}>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.lineName}>{line.itemName}</Text>
+                    {Boolean(line.serialNumber) && (
+                      <Text style={styles.serialBold}>S/N: {line.serialNumber}</Text>
+                    )}
                     <Text style={styles.lineSub}>
                       {invoice.isQuickSale
                         ? `${line.enteredQty} × ${formatINR(line.unitPricePaise)}`
@@ -272,16 +348,48 @@ export function InvoiceDetailModal({ visible, invoice, profile, onClose }: Props
               </View>
             </View>
 
-            {showUpiQr && upiUri ? (
-              <View style={styles.qrBox}>
-                <QRCode value={upiUri} size={132} />
-                <Text style={styles.qrTitle}>Scan to Pay via UPI</Text>
-                <Text style={styles.qrSub}>{profile?.upiId}</Text>
+            {invoice.billImageUrl ? (
+              <View style={styles.photoBox}>
+                <Text style={styles.sectionTitle}>Supplier Bill Photo</Text>
+                <Image
+                  source={{ uri: invoice.billImageUrl }}
+                  style={styles.billPhoto}
+                  resizeMode="contain"
+                />
               </View>
+            ) : null}
+
+            {showUpiQr && upiUri ? (
+              <TouchableOpacity
+                onPress={() => setCollectQrOpen(true)}
+                activeOpacity={0.85}
+                style={styles.qrBox}
+              >
+                <QRCode value={upiUri} size={132} />
+                <Text style={styles.qrTitle}>Scan to Pay via UPI (Tap to Collect)</Text>
+                <Text style={styles.qrSub}>{profile?.upiId}</Text>
+              </TouchableOpacity>
+            ) : canCollectUpi ? (
+              <TouchableOpacity
+                onPress={() => setCollectQrOpen(true)}
+                style={[styles.qrBox, { borderStyle: 'dashed' }]}
+              >
+                <QrCode size={22} color={theme.colors.primary} />
+                <Text style={styles.qrTitle}>Collect Balance via UPI QR</Text>
+              </TouchableOpacity>
             ) : null}
           </ScrollView>
 
           <View style={styles.actions}>
+            {canCollectUpi && (
+              <TouchableOpacity
+                onPress={() => setCollectQrOpen(true)}
+                style={[styles.actionBtn, styles.outlineBtn]}
+              >
+                <QrCode size={16} color={theme.colors.primary} />
+                <Text style={styles.outlineBtnText}>UPI QR</Text>
+              </TouchableOpacity>
+            )}
             <TouchableOpacity onPress={handlePrint} style={[styles.actionBtn, styles.outlineBtn]}>
               <Printer size={16} color={theme.colors.primary} />
               <Text style={styles.outlineBtnText}>Print</Text>
@@ -295,6 +403,20 @@ export function InvoiceDetailModal({ visible, invoice, profile, onClose }: Props
             </TouchableOpacity>
           </View>
         </View>
+        <UpiQrPopup
+          asModal={false}
+          visible={collectQrOpen && canCollectUpi}
+          onClose={() => setCollectQrOpen(false)}
+          upiId={profile?.upiId}
+          payeeName={profile?.upiPayeeName}
+          tradeName={profile?.tradeName}
+          amountPaise={invoice.balanceDuePaise}
+          referenceLabel={invoice.invoiceNumber}
+          note={`Bill ${invoice.invoiceNumber}`}
+          onConfirm={() => settleUpiMutation.mutate()}
+          confirmLabel="Done • Mark Paid"
+          confirmBusy={settleUpiMutation.isPending}
+        />
       </View>
     </Modal>
   );
@@ -343,6 +465,7 @@ const styles = StyleSheet.create({
     borderBottomColor: '#f3f4f6',
   },
   lineName: { fontSize: 14, fontWeight: '600', color: theme.colors.text },
+  serialBold: { fontSize: 12, fontWeight: '800', color: theme.colors.text, marginTop: 2 },
   lineSub: { fontSize: 12, color: theme.colors.textMuted, marginTop: 2 },
   lineAmt: { fontSize: 14, fontWeight: '700', color: theme.colors.text },
   summaryBox: {
@@ -370,6 +493,20 @@ const styles = StyleSheet.create({
   },
   qrTitle: { fontSize: 13, fontWeight: '700', color: theme.colors.text, marginTop: 8 },
   qrSub: { fontSize: 12, color: theme.colors.textMuted },
+  photoBox: {
+    marginTop: 14,
+    padding: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    backgroundColor: '#f9fafb',
+  },
+  billPhoto: {
+    width: '100%',
+    height: 220,
+    borderRadius: 8,
+    backgroundColor: '#fff',
+  },
   actions: {
     flexDirection: 'row',
     gap: 10,

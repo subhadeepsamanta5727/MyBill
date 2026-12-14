@@ -141,6 +141,14 @@ export function ReportsPage() {
           balanceAfterPaise: number;
           note: string;
         }>;
+        summary?: {
+          openingBalancePaise: number;
+          totalDebitPaise: number;
+          totalCreditPaise: number;
+          closingBalancePaise: number;
+          from: string | null;
+          to: string | null;
+        };
       }>(`/api/reports/party-statement/${selectedPartyId}${qs}`),
   });
 
@@ -286,19 +294,48 @@ export function ReportsPage() {
       };
     }
     if (tab === 'PARTY_STATEMENT') {
+      const s = partyStmt.data?.summary;
       return {
         filename: `Party-Statement-${partyStmt.data?.party.name ?? 'Party'}`,
         sheet: 'Party Ledger',
         headers: ['Date', 'Type', 'Ref #', 'Debit (INR)', 'Credit (INR)', 'Balance (INR)', 'Note'],
-        rows: (partyStmt.data?.entries ?? []).map((e) => [
-          new Date(e.createdAt).toLocaleDateString('en-IN'),
-          e.refType,
-          e.refNumber,
-          (e.debitPaise / 100).toFixed(2),
-          (e.creditPaise / 100).toFixed(2),
-          (e.balanceAfterPaise / 100).toFixed(2),
-          e.note,
-        ]),
+        rows: [
+          ...(s
+            ? [
+                [
+                  from || 'Start',
+                  'OPENING B/F',
+                  '-',
+                  '0.00',
+                  '0.00',
+                  (s.openingBalancePaise / 100).toFixed(2),
+                  'Opening Balance',
+                ],
+              ]
+            : []),
+          ...(partyStmt.data?.entries ?? []).map((e) => [
+            new Date(e.createdAt).toLocaleDateString('en-IN'),
+            e.refType,
+            e.refNumber,
+            (e.debitPaise / 100).toFixed(2),
+            (e.creditPaise / 100).toFixed(2),
+            (e.balanceAfterPaise / 100).toFixed(2),
+            e.note,
+          ]),
+          ...(s
+            ? [
+                [
+                  'Closing C/F',
+                  'TOTALS',
+                  `${(partyStmt.data?.entries ?? []).length} entries`,
+                  (s.totalDebitPaise / 100).toFixed(2),
+                  (s.totalCreditPaise / 100).toFixed(2),
+                  (s.closingBalancePaise / 100).toFixed(2),
+                  'Closing Balance',
+                ],
+              ]
+            : []),
+        ],
       };
     }
     if (tab === 'STOCK_SUMMARY') {
@@ -567,13 +604,48 @@ export function ReportsPage() {
       {/* TAB 2: PARTY STATEMENT */}
       {tab === 'PARTY_STATEMENT' && (
         <div className="space-y-3">
+          {partyStmt.data?.summary && (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="rounded-xl border border-red-100 bg-white p-3">
+                <div className="text-[11px] font-semibold text-neutral-500">Opening Balance</div>
+                <div className="text-base font-extrabold text-neutral-900 tabular-nums">
+                  {formatINR(partyStmt.data.summary.openingBalancePaise, true)}
+                </div>
+              </div>
+              <div className="rounded-xl border border-red-100 bg-white p-3">
+                <div className="text-[11px] font-semibold text-neutral-500">Total Debit (+)</div>
+                <div className="text-base font-extrabold text-red-700 tabular-nums">
+                  {formatINR(partyStmt.data.summary.totalDebitPaise)}
+                </div>
+              </div>
+              <div className="rounded-xl border border-red-100 bg-white p-3">
+                <div className="text-[11px] font-semibold text-neutral-500">Total Credit (-)</div>
+                <div className="text-base font-extrabold text-emerald-700 tabular-nums">
+                  {formatINR(partyStmt.data.summary.totalCreditPaise)}
+                </div>
+              </div>
+              <div className="rounded-xl border border-red-200 bg-red-50/40 p-3">
+                <div className="text-[11px] font-bold text-red-700">Closing Balance</div>
+                <div className="text-base font-extrabold text-red-700 tabular-nums">
+                  {formatINR(partyStmt.data.summary.closingBalancePaise, true)}
+                </div>
+              </div>
+            </div>
+          )}
+
           <div className="overflow-x-auto rounded-xl border border-red-200 bg-white shadow-sm">
             <div className="flex items-center justify-between border-b border-red-100 bg-red-50/40 px-4 py-3 text-xs">
               <div className="font-bold text-neutral-900">
                 {partyStmt.data?.party.name} ({partyStmt.data?.party.type})
               </div>
               <div className="font-extrabold text-red-700 tabular-nums">
-                Closing Balance: {formatINR(partyStmt.data?.party.currentBalancePaise ?? 0, true)}
+                Closing Balance:{' '}
+                {formatINR(
+                  partyStmt.data?.summary?.closingBalancePaise ??
+                    partyStmt.data?.party.currentBalancePaise ??
+                    0,
+                  true
+                )}
               </div>
             </div>
             <table className="w-full border-collapse text-xs">
@@ -589,6 +661,19 @@ export function ReportsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-neutral-200">
+                {pagedPartyEntries.safePage === 1 && partyStmt.data?.summary && (
+                  <tr className="bg-amber-50/60 font-semibold text-neutral-800">
+                    <td className="px-3 py-2 text-neutral-600">{from || 'Start'}</td>
+                    <td className="px-3 py-2 font-bold">OPENING B/F</td>
+                    <td className="px-3 py-2 font-mono text-neutral-500">—</td>
+                    <td className="px-3 py-2 text-right tabular-nums text-neutral-400">—</td>
+                    <td className="px-3 py-2 text-right tabular-nums text-neutral-400">—</td>
+                    <td className="px-3 py-2 text-right font-extrabold tabular-nums text-neutral-900">
+                      {formatINR(partyStmt.data.summary.openingBalancePaise, true)}
+                    </td>
+                    <td className="px-3 py-2 text-neutral-600">Opening Balance</td>
+                  </tr>
+                )}
                 {pagedPartyEntries.items.map((row) => (
                   <tr key={row._id}>
                     <td className="px-3 py-2 text-neutral-600">
@@ -610,12 +695,37 @@ export function ReportsPage() {
                 ))}
                 {pagedPartyEntries.items.length === 0 && (
                   <tr>
-                    <td colSpan={7} className="py-8 text-center text-neutral-500">
+                    <td colSpan={7} className="py-6 text-center text-neutral-500">
                       No statement entries found for this party.
                     </td>
                   </tr>
                 )}
               </tbody>
+              {partyStmt.data?.summary && (
+                <tfoot className="border-t-2 border-red-200 bg-red-50 text-xs font-extrabold">
+                  <tr>
+                    <td colSpan={3} className="px-3 py-2.5 text-red-800">
+                      Closing Balance / Totals ({partyEntries.length} entries)
+                    </td>
+                    <td className="px-3 py-2.5 text-right tabular-nums text-red-700">
+                      {formatINR(partyStmt.data.summary.totalDebitPaise)}
+                    </td>
+                    <td className="px-3 py-2.5 text-right tabular-nums text-emerald-700">
+                      {formatINR(partyStmt.data.summary.totalCreditPaise)}
+                    </td>
+                    <td className="px-3 py-2.5 text-right tabular-nums text-red-700">
+                      {formatINR(partyStmt.data.summary.closingBalancePaise, true)}
+                    </td>
+                    <td className="px-3 py-2.5 text-[11px] font-semibold text-neutral-600">
+                      {partyStmt.data.summary.closingBalancePaise > 0
+                        ? 'Receivable'
+                        : partyStmt.data.summary.closingBalancePaise < 0
+                          ? 'Payable'
+                          : 'Settled'}
+                    </td>
+                  </tr>
+                </tfoot>
+              )}
             </table>
           </div>
           <PaginationBar

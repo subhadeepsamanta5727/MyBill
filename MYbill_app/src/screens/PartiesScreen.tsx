@@ -11,104 +11,144 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useNavigation } from '@react-navigation/native';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { BookOpen, Pencil, Plus, X } from 'lucide-react-native';
+import { Check, IndianRupee, Plus, QrCode, X } from 'lucide-react-native';
 import { apiFetch, queryClient } from '../api/client';
 import { PaginatorBar } from '../components/PaginatorBar';
-import { INDIAN_STATES, formatINR, getStateName, paiseToRupeesInput, rupeesToPaise } from '../shared';
+import { PartyFormModal } from '../components/PartyFormModal';
+import {
+  ProofImagePicker,
+  needsMobilePaymentProof,
+  uploadMobileProofPhoto,
+  type CompressedMobilePhoto,
+} from '../components/ProofImagePicker';
+import { UpiQrPopup } from '../components/UpiQrPopup';
+import { formatINR, getStateName, paiseToRupeesInput, rupeesToPaise } from '../shared';
 import { theme } from '../theme';
-import type { PartyLedgerResponse, PartyRecord } from '../types/api';
-import { formatShortDate } from '../utils/datePresets';
+import type {
+  BusinessProfileDto,
+  PartyLedgerResponse,
+  PartyRecord,
+  PaymentRecord,
+} from '../types/api';
 
-const PARTY_TABS = ['ALL', 'CUSTOMER', 'SUPPLIER'] as const;
+const PARTY_TABS = ['CUSTOMER', 'SUPPLIER', 'ALL'] as const;
+const PAY_MODES = ['UPI', 'CASH', 'BANK_TRANSFER', 'CHEQUE'] as const;
 
-export function PartiesScreen() {
+export function PartiesScreen({ showTabHeader = false }: { showTabHeader?: boolean }) {
+  const navigation = useNavigation<any>();
   const [search, setSearch] = useState('');
-  const [tab, setTab] = useState<(typeof PARTY_TABS)[number]>('ALL');
+  const [tab, setTab] = useState<(typeof PARTY_TABS)[number]>('CUSTOMER');
+  const [dueOnly, setDueOnly] = useState(false);
   const [page, setPage] = useState(1);
+  const [addOpen, setAddOpen] = useState(false);
 
-  const [formOpen, setFormOpen] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [name, setName] = useState('');
-  const [phone, setPhone] = useState('');
-  const [email, setEmail] = useState('');
-  const [address, setAddress] = useState('');
-  const [type, setType] = useState<'CUSTOMER' | 'SUPPLIER' | 'BOTH'>('CUSTOMER');
-  const [gstin, setGstin] = useState('');
-  const [stateCode, setStateCode] = useState('27');
-  const [openingBalance, setOpeningBalance] = useState('');
-
-  const [ledgerParty, setLedgerParty] = useState<PartyRecord | null>(null);
+  // Quick Pay / Collect Balance modal state
+  const [payParty, setPayParty] = useState<PartyRecord | null>(null);
+  const [payAmountText, setPayAmountText] = useState('');
+  const [payDiscountText, setPayDiscountText] = useState('');
+  const [payMode, setPayMode] = useState<(typeof PAY_MODES)[number]>('CASH');
+  const [payRef, setPayRef] = useState('');
+  const [payNotes, setPayNotes] = useState('');
+  const [upiQrOpen, setUpiQrOpen] = useState(false);
+  const [proofPhoto, setProofPhoto] = useState<CompressedMobilePhoto | null>(null);
 
   const partiesQuery = useQuery({
     queryKey: ['parties-all'],
     queryFn: () => apiFetch<PartyRecord[]>('/api/parties'),
   });
 
-  const ledgerQuery = useQuery({
-    queryKey: ['party-ledger', ledgerParty?._id],
-    enabled: Boolean(ledgerParty),
-    queryFn: () => apiFetch<PartyLedgerResponse>(`/api/parties/${ledgerParty!._id}/ledger`),
+  const profileQuery = useQuery({
+    queryKey: ['business-profile'],
+    queryFn: () => apiFetch<BusinessProfileDto>('/api/business-profile'),
   });
 
-  function openAdd() {
-    setEditingId(null);
-    setName('');
-    setPhone('');
-    setEmail('');
-    setAddress('');
-    setType('CUSTOMER');
-    setGstin('');
-    setStateCode('27');
-    setOpeningBalance('');
-    setFormOpen(true);
+  const payLedgerQuery = useQuery({
+    queryKey: ['party-ledger', payParty?._id],
+    enabled: Boolean(payParty),
+    queryFn: () => apiFetch<PartyLedgerResponse>(`/api/parties/${payParty!._id}/ledger`),
+  });
+
+  const payDirection: 'IN' | 'OUT' = (payParty?.currentBalancePaise ?? 0) >= 0 ? 'IN' : 'OUT';
+
+  function openPayModal(party: PartyRecord) {
+    setPayParty(party);
+    setPayAmountText(paiseToRupeesInput(Math.abs(party.currentBalancePaise)));
+    setPayDiscountText('');
+    setPayMode('CASH');
+    setPayRef('');
+    setPayNotes('');
+    setProofPhoto(null);
+    setUpiQrOpen(false);
   }
 
-  function openEdit(p: PartyRecord) {
-    setEditingId(p._id);
-    setName(p.name);
-    setPhone(p.phone ?? '');
-    setEmail(p.email ?? '');
-    setAddress(p.address ?? '');
-    setType(p.type);
-    setGstin(p.gstin ?? '');
-    setStateCode(p.stateCode || '27');
-    setOpeningBalance(p.openingBalancePaise ? paiseToRupeesInput(p.openingBalancePaise) : '');
-    setFormOpen(true);
-  }
-
-  const saveMutation = useMutation({
-    mutationFn: () => {
-      const payload = {
-        name: name.trim(),
-        phone: phone.trim(),
-        email: email.trim(),
-        address: address.trim(),
-        type,
-        gstin: gstin.trim().toUpperCase(),
-        stateCode,
-        ...(editingId
-          ? {}
-          : { openingBalancePaise: rupeesToPaise(openingBalance || '0') }),
-      };
-      if (editingId) {
-        return apiFetch<PartyRecord>(`/api/parties/${editingId}`, {
-          method: 'PATCH',
-          body: JSON.stringify(payload),
-        });
+  const recordPaymentMutation = useMutation({
+    mutationFn: async () => {
+      if (!payParty) throw new Error('No party selected');
+      const amountPaise = Math.max(0, rupeesToPaise(payAmountText || '0'));
+      const discountPaise = Math.max(0, rupeesToPaise(payDiscountText || '0'));
+      const totalSettledPaise = amountPaise + discountPaise;
+      if (totalSettledPaise <= 0) {
+        throw new Error('Enter a valid amount or discount');
       }
-      return apiFetch<PartyRecord>('/api/parties', {
+
+      // Auto-allocate FIFO against open invoices for this party/direction
+      const targetInvType = payDirection === 'IN' ? 'SALE' : 'PURCHASE';
+      const openInvoices = (payLedgerQuery.data?.openInvoices ?? []).filter(
+        (inv) => inv.invoiceType === targetInvType && inv.balanceDuePaise > 0
+      );
+      let remaining = totalSettledPaise;
+      const allocations: { invoiceId: string; allocatedPaise: number }[] = [];
+      for (const inv of openInvoices) {
+        if (remaining <= 0) break;
+        const alloc = Math.min(remaining, inv.balanceDuePaise);
+        if (alloc > 0) {
+          allocations.push({ invoiceId: inv._id, allocatedPaise: alloc });
+          remaining -= alloc;
+        }
+      }
+
+      const proof = needsMobilePaymentProof(payMode)
+        ? await uploadMobileProofPhoto(proofPhoto)
+        : { url: '', publicId: '' };
+
+      return apiFetch<PaymentRecord>('/api/payments', {
         method: 'POST',
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          direction: payDirection,
+          partyId: payParty._id,
+          amountPaise,
+          discountPaise,
+          mode: payMode,
+          referenceNo: payRef.trim(),
+          proofImageUrl: proof.url,
+          proofImagePublicId: proof.publicId,
+          notes: payNotes.trim() || `${payDirection === 'IN' ? 'Received' : 'Paid'} via ${payParty.name}`,
+          allocations,
+        }),
       });
     },
-    onSuccess: () => {
-      setFormOpen(false);
+    onSuccess: (created) => {
+      const closedName = payParty?.name ?? '';
+      const closedId = payParty?._id;
+      setUpiQrOpen(false);
+      setPayParty(null);
+      Alert.alert(
+        'Payment Recorded',
+        `${created.paymentNumber} (${formatINR(created.amountPaise)}) saved for ${closedName}.`
+      );
       void queryClient.invalidateQueries({ queryKey: ['parties-all'] });
-      void queryClient.invalidateQueries({ queryKey: ['parties-customers'] });
+      void queryClient.invalidateQueries({ queryKey: ['payments-all'] });
+      void queryClient.invalidateQueries({ queryKey: ['invoices'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      if (closedId) {
+        void queryClient.invalidateQueries({ queryKey: ['party-ledger', closedId] });
+      }
     },
     onError: (err) => {
-      Alert.alert('Party Error', err instanceof Error ? err.message : 'Unable to save party');
+      Alert.alert('Payment Error', err instanceof Error ? err.message : 'Unable to save payment');
     },
   });
 
@@ -117,6 +157,7 @@ export function PartiesScreen() {
     return (partiesQuery.data ?? []).filter((p) => {
       if (tab === 'CUSTOMER' && p.type === 'SUPPLIER') return false;
       if (tab === 'SUPPLIER' && p.type === 'CUSTOMER') return false;
+      if (dueOnly && p.currentBalancePaise === 0) return false;
       if (!q) return true;
       return (
         p.name.toLowerCase().includes(q) ||
@@ -124,13 +165,18 @@ export function PartiesScreen() {
         (p.gstin ?? '').toLowerCase().includes(q)
       );
     });
-  }, [partiesQuery.data, search, tab]);
+  }, [partiesQuery.data, search, tab, dueOnly]);
 
   const pageSize = 20;
   const paged = filtered.slice((page - 1) * pageSize, page * pageSize);
 
-  return (
+  const content = (
     <View style={styles.container}>
+      {showTabHeader && (
+        <View style={styles.tabHeader}>
+          <Text style={styles.tabHeaderTitle}>Customers</Text>
+        </View>
+      )}
       <View style={styles.top}>
         <View style={styles.rowGap}>
           <TextInput
@@ -142,27 +188,41 @@ export function PartiesScreen() {
             placeholder="Search party name, phone, GSTIN..."
             style={[styles.searchInput, { flex: 1 }]}
           />
-          <TouchableOpacity onPress={openAdd} style={styles.addBtn}>
+          <TouchableOpacity onPress={() => setAddOpen(true)} style={styles.addBtn}>
             <Plus size={14} color="#fff" />
             <Text style={styles.addBtnText}>Add Party</Text>
           </TouchableOpacity>
         </View>
-        <View style={[styles.rowGap, { marginTop: 8 }]}>
-          {PARTY_TABS.map((t) => {
-            const active = t === tab;
-            return (
-              <TouchableOpacity
-                key={t}
-                onPress={() => {
-                  setTab(t);
-                  setPage(1);
-                }}
-                style={[styles.chip, active && styles.chipActive]}
-              >
-                <Text style={[styles.chipText, active && { color: '#fff' }]}>{t}</Text>
-              </TouchableOpacity>
-            );
-          })}
+        <View style={[styles.rowBetween, { marginTop: 8 }]}>
+          <View style={styles.rowGap}>
+            {PARTY_TABS.map((t) => {
+              const active = t === tab;
+              return (
+                <TouchableOpacity
+                  key={t}
+                  onPress={() => {
+                    setTab(t);
+                    setPage(1);
+                  }}
+                  style={[styles.chip, active && styles.chipActive]}
+                >
+                  <Text style={[styles.chipText, active && { color: '#fff' }]}>{t}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+          <TouchableOpacity
+            onPress={() => {
+              setDueOnly((v) => !v);
+              setPage(1);
+            }}
+            style={[styles.dueFilterBtn, dueOnly && styles.dueFilterBtnActive]}
+          >
+            <View style={[styles.dueCheckbox, dueOnly && styles.dueCheckboxActive]}>
+              {dueOnly && <Check size={11} color={theme.colors.primary} strokeWidth={3} />}
+            </View>
+            <Text style={[styles.dueFilterText, dueOnly && { color: '#fff' }]}>Due</Text>
+          </TouchableOpacity>
         </View>
       </View>
 
@@ -179,11 +239,22 @@ export function PartiesScreen() {
       >
         {partiesQuery.isLoading ? (
           <ActivityIndicator style={{ marginTop: 30 }} color={theme.colors.primary} />
+        ) : paged.length === 0 ? (
+          <Text style={styles.emptyText}>
+            {dueOnly
+              ? 'No parties with pending due balance.'
+              : 'No parties match your current filter.'}
+          </Text>
         ) : (
           paged.map((p) => {
             const bal = p.currentBalancePaise;
             return (
-              <View key={p._id} style={styles.card}>
+              <TouchableOpacity
+                key={p._id}
+                onPress={() => navigation.navigate('PartyLedger', { party: p })}
+                activeOpacity={0.8}
+                style={styles.card}
+              >
                 <View style={{ flex: 1 }}>
                   <Text style={styles.name}>{p.name}</Text>
                   <Text style={styles.sub}>
@@ -191,7 +262,7 @@ export function PartiesScreen() {
                   </Text>
                   {Boolean(p.gstin) && <Text style={styles.sub}>GSTIN: {p.gstin}</Text>}
                 </View>
-                <View style={{ alignItems: 'flex-end', gap: 6 }}>
+                <View style={{ alignItems: 'flex-end', gap: 5 }}>
                   <Text
                     style={[
                       styles.bal,
@@ -210,175 +281,207 @@ export function PartiesScreen() {
                   <Text style={styles.sub}>
                     {bal > 0 ? 'To Receive' : bal < 0 ? 'To Pay' : 'Settled'}
                   </Text>
-                  <View style={styles.rowGap}>
-                    <TouchableOpacity onPress={() => openEdit(p)} style={styles.iconBtn}>
-                      <Pencil size={13} color={theme.colors.primary} />
+                  {bal !== 0 && (
+                    <TouchableOpacity
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        openPayModal(p);
+                      }}
+                      style={styles.payBtn}
+                    >
+                      <IndianRupee size={12} color="#fff" />
+                      <Text style={styles.payBtnText}>Pay</Text>
                     </TouchableOpacity>
-                    <TouchableOpacity onPress={() => setLedgerParty(p)} style={styles.iconBtn}>
-                      <BookOpen size={13} color={theme.colors.text} />
-                    </TouchableOpacity>
-                  </View>
+                  )}
                 </View>
-              </View>
+              </TouchableOpacity>
             );
           })
         )}
         <PaginatorBar page={page} totalItems={filtered.length} pageSize={pageSize} onPageChange={setPage} />
       </ScrollView>
 
-      {/* Add / Edit Party Modal */}
-      <Modal visible={formOpen} transparent animationType="slide">
+      <PartyFormModal
+        visible={addOpen}
+        party={null}
+        onClose={() => setAddOpen(false)}
+      />
+
+      {/* Quick Pay / Collect Balance Modal */}
+      <Modal
+        visible={Boolean(payParty)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => {
+          setUpiQrOpen(false);
+          setPayParty(null);
+        }}
+      >
         <View style={styles.modalBg}>
           <View style={[styles.modalCard, { maxHeight: '90%' }]}>
             <View style={styles.rowBetween}>
-              <Text style={styles.modalTitle}>{editingId ? 'Edit Party' : 'Add Party'}</Text>
-              <TouchableOpacity onPress={() => setFormOpen(false)}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.modalTitle}>
+                  {payDirection === 'IN' ? 'Collect Payment' : 'Record Vendor Payout'}
+                </Text>
+                <Text style={styles.sub}>
+                  {payParty?.name} • Balance:{' '}
+                  {payParty ? formatINR(Math.abs(payParty.currentBalancePaise)) : '₹0.00'}
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => {
+                  setUpiQrOpen(false);
+                  setPayParty(null);
+                }}
+              >
                 <X size={20} color={theme.colors.text} />
               </TouchableOpacity>
             </View>
+
             <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-              <Text style={styles.label}>Party Name *</Text>
-              <TextInput value={name} onChangeText={setName} placeholder="Customer or Vendor name" style={styles.input} />
-              <Text style={styles.label}>Type</Text>
-              <View style={styles.rowGap}>
-                {(['CUSTOMER', 'SUPPLIER', 'BOTH'] as const).map((t) => (
-                  <TouchableOpacity
-                    key={t}
-                    onPress={() => setType(t)}
-                    style={[styles.chip, type === t && styles.chipActive]}
-                  >
-                    <Text style={[styles.chipText, type === t && { color: '#fff' }]}>{t}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-              <View style={styles.rowGap}>
+              <View style={[styles.rowGap, { marginTop: 10 }]}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.label}>Phone</Text>
-                  <TextInput value={phone} onChangeText={setPhone} keyboardType="phone-pad" placeholder="98XXXXXXXX" style={styles.input} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.label}>Email</Text>
-                  <TextInput value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" placeholder="Optional" style={styles.input} />
-                </View>
-              </View>
-              <Text style={styles.label}>GSTIN (Optional)</Text>
-              <TextInput value={gstin} onChangeText={setGstin} autoCapitalize="characters" placeholder="27..." style={styles.input} />
-              <Text style={styles.label}>State</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-                {INDIAN_STATES.map((s) => (
-                  <TouchableOpacity
-                    key={s.code}
-                    onPress={() => setStateCode(s.code)}
-                    style={[styles.chip, stateCode === s.code && styles.chipActive]}
-                  >
-                    <Text style={[styles.chipText, stateCode === s.code && { color: '#fff' }]}>
-                      {s.code} - {s.name}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
-              <Text style={styles.label}>Address</Text>
-              <TextInput value={address} onChangeText={setAddress} placeholder="City, Street" style={styles.input} />
-              {!editingId && (
-                <>
-                  <Text style={styles.label}>Opening Balance (₹, + Receivable / - Payable)</Text>
+                  <Text style={styles.label}>Amount (₹)</Text>
                   <TextInput
-                    value={openingBalance}
-                    onChangeText={setOpeningBalance}
-                    keyboardType="numbers-and-punctuation"
+                    value={payAmountText}
+                    onChangeText={setPayAmountText}
+                    keyboardType="decimal-pad"
                     placeholder="0.00"
                     style={styles.input}
                   />
-                </>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.label}>Discount (₹)</Text>
+                  <TextInput
+                    value={payDiscountText}
+                    onChangeText={setPayDiscountText}
+                    keyboardType="decimal-pad"
+                    placeholder="0.00"
+                    style={styles.input}
+                  />
+                </View>
+              </View>
+
+              <View style={[styles.rowBetween, { marginTop: 10, marginBottom: 4 }]}>
+                <Text style={[styles.label, { marginTop: 0, marginBottom: 0 }]}>Mode</Text>
+                {payDirection === 'IN' && payMode === 'UPI' && (
+                  <TouchableOpacity onPress={() => setUpiQrOpen(true)} style={styles.showQrPill}>
+                    <QrCode size={13} color={theme.colors.primary} />
+                    <Text style={styles.showQrText}>Show QR</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+              <View style={[styles.rowGap, { flexWrap: 'wrap' }]}>
+                {PAY_MODES.map((m) => (
+                  <TouchableOpacity
+                    key={m}
+                    onPress={() => {
+                      setPayMode(m);
+                      if (m === 'UPI' && payDirection === 'IN') {
+                        setUpiQrOpen(true);
+                      }
+                    }}
+                    style={[styles.chip, payMode === m && styles.chipActive]}
+                  >
+                    <Text style={[styles.chipText, payMode === m && { color: '#fff' }]}>{m}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              <Text style={styles.label}>Reference No. (Optional)</Text>
+              <TextInput
+                value={payRef}
+                onChangeText={setPayRef}
+                placeholder="UTR / Bank Ref / Cheque No"
+                style={styles.input}
+              />
+
+              {needsMobilePaymentProof(payMode) && (
+                <ProofImagePicker
+                  value={proofPhoto}
+                  onChange={setProofPhoto}
+                  label={
+                    payMode === 'CHEQUE'
+                      ? 'Cheque Photo (Optional)'
+                      : 'Bank Transfer Proof (Optional)'
+                  }
+                />
               )}
-              <TouchableOpacity onPress={() => saveMutation.mutate()} style={styles.saveBtn}>
-                <Text style={styles.saveBtnText}>{editingId ? 'Update Party' : 'Save Party'}</Text>
+
+              <Text style={styles.label}>Notes</Text>
+              <TextInput
+                value={payNotes}
+                onChangeText={setPayNotes}
+                placeholder="Optional note"
+                style={styles.input}
+              />
+
+              <TouchableOpacity
+                onPress={() => recordPaymentMutation.mutate()}
+                disabled={recordPaymentMutation.isPending}
+                style={[styles.saveBtn, recordPaymentMutation.isPending && { opacity: 0.6 }]}
+              >
+                <Text style={styles.saveBtnText}>
+                  {recordPaymentMutation.isPending
+                    ? 'Saving...'
+                    : payDirection === 'IN'
+                      ? 'Save Receipt'
+                      : 'Save Payout'}
+                </Text>
               </TouchableOpacity>
             </ScrollView>
           </View>
-        </View>
-      </Modal>
 
-      {/* Party Ledger Statement Modal */}
-      <Modal visible={Boolean(ledgerParty)} transparent animationType="slide">
-        <View style={styles.modalBg}>
-          <View style={[styles.modalCard, { maxHeight: '88%' }]}>
-            <View style={styles.rowBetween}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.modalTitle}>{ledgerParty?.name}</Text>
-                <Text style={styles.sub}>Party Statement / Ledger</Text>
-              </View>
-              <TouchableOpacity onPress={() => setLedgerParty(null)}>
-                <X size={20} color={theme.colors.text} />
-              </TouchableOpacity>
-            </View>
-
-            {ledgerQuery.isLoading ? (
-              <ActivityIndicator style={{ marginVertical: 20 }} color={theme.colors.primary} />
-            ) : ledgerQuery.data ? (
-              <>
-                <View style={styles.ledgerSummary}>
-                  <View style={styles.sumCell}>
-                    <Text style={styles.sub}>Debit</Text>
-                    <Text style={styles.sumVal}>{formatINR(ledgerQuery.data.summary.totalDebitPaise)}</Text>
-                  </View>
-                  <View style={styles.sumCell}>
-                    <Text style={styles.sub}>Credit</Text>
-                    <Text style={styles.sumVal}>{formatINR(ledgerQuery.data.summary.totalCreditPaise)}</Text>
-                  </View>
-                  <View style={styles.sumCell}>
-                    <Text style={styles.sub}>Closing</Text>
-                    <Text style={[styles.sumVal, { color: theme.colors.primary }]}>
-                      {formatINR(ledgerQuery.data.summary.closingBalancePaise)}
-                    </Text>
-                  </View>
-                </View>
-
-                <ScrollView style={{ maxHeight: 340, marginTop: 10 }}>
-                  {ledgerQuery.data.ledger.length === 0 ? (
-                    <Text style={styles.sub}>No ledger entries yet.</Text>
-                  ) : (
-                    ledgerQuery.data.ledger.map((row) => (
-                      <View key={row._id} style={styles.ledgerRow}>
-                        <View style={{ flex: 1 }}>
-                          <Text style={styles.name}>
-                            {row.refType} • {row.refNumber}
-                          </Text>
-                          <Text style={styles.sub}>
-                            {formatShortDate(row.createdAt)} • {row.note}
-                          </Text>
-                        </View>
-                        <View style={{ alignItems: 'flex-end' }}>
-                          {row.debitPaise > 0 && (
-                            <Text style={{ fontWeight: '800', color: theme.colors.danger }}>
-                              Dr {formatINR(row.debitPaise)}
-                            </Text>
-                          )}
-                          {row.creditPaise > 0 && (
-                            <Text style={{ fontWeight: '800', color: theme.colors.success }}>
-                              Cr {formatINR(row.creditPaise)}
-                            </Text>
-                          )}
-                          <Text style={styles.sub}>Bal: {formatINR(row.balanceAfterPaise)}</Text>
-                        </View>
-                      </View>
-                    ))
-                  )}
-                </ScrollView>
-              </>
-            ) : null}
-          </View>
+          <UpiQrPopup
+            asModal={false}
+            visible={upiQrOpen && payDirection === 'IN'}
+            onClose={() => setUpiQrOpen(false)}
+            upiId={profileQuery.data?.upiId}
+            payeeName={profileQuery.data?.upiPayeeName}
+            tradeName={profileQuery.data?.tradeName}
+            amountPaise={rupeesToPaise(payAmountText || '0')}
+            referenceLabel="PARTY-PAY"
+            note={payNotes || `Payment from ${payParty?.name ?? ''}`}
+            onConfirm={
+              rupeesToPaise(payAmountText || '0') > 0
+                ? () => {
+                    setUpiQrOpen(false);
+                    recordPaymentMutation.mutate();
+                  }
+                : undefined
+            }
+            confirmLabel="Done • Save Payment"
+            confirmBusy={recordPaymentMutation.isPending}
+          />
         </View>
       </Modal>
     </View>
   );
+
+  if (showTabHeader) {
+    return (
+      <SafeAreaView style={styles.safe} edges={['top']}>
+        {content}
+      </SafeAreaView>
+    );
+  }
+
+  return content;
 }
 
 const styles = StyleSheet.create({
+  safe: { flex: 1, backgroundColor: theme.colors.bg },
+  tabHeader: {
+    backgroundColor: theme.colors.primary,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+  },
+  tabHeaderTitle: { color: '#fff', fontSize: 18, fontWeight: '900' },
   container: { flex: 1, backgroundColor: theme.colors.bg },
   top: { padding: 12, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: theme.colors.border },
   rowGap: { flexDirection: 'row', gap: 8, alignItems: 'center' },
-  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
   searchInput: {
     borderWidth: 1,
     borderColor: theme.colors.borderMuted,
@@ -420,31 +523,17 @@ const styles = StyleSheet.create({
   name: { fontSize: 14, fontWeight: '800', color: theme.colors.text },
   sub: { fontSize: 11, color: theme.colors.textMuted, marginTop: 2 },
   bal: { fontSize: 15, fontWeight: '900' },
-  iconBtn: {
-    padding: 7,
-    borderRadius: 8,
-    backgroundColor: theme.colors.primarySoft,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-  },
-  ledgerSummary: {
-    flexDirection: 'row',
-    backgroundColor: theme.colors.primarySoft,
-    borderRadius: 10,
-    padding: 10,
-    marginTop: 10,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-  },
-  sumCell: { flex: 1, alignItems: 'center' },
-  sumVal: { fontSize: 13, fontWeight: '800', color: theme.colors.text, marginTop: 2 },
-  ledgerRow: {
+  payBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: '#f3f4f6',
+    gap: 3,
+    backgroundColor: theme.colors.primary,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    marginTop: 2,
   },
+  payBtnText: { color: '#fff', fontSize: 11, fontWeight: '800' },
   modalBg: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', padding: 14 },
   modalCard: { backgroundColor: '#fff', borderRadius: 16, padding: 16 },
   modalTitle: { fontSize: 16, fontWeight: '800', color: theme.colors.text },
@@ -466,4 +555,55 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   saveBtnText: { color: '#fff', fontWeight: '800', fontSize: 14 },
+  showQrPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: theme.colors.primary,
+    backgroundColor: theme.colors.primarySoft,
+  },
+  showQrText: { fontSize: 11, fontWeight: '800', color: theme.colors.primary },
+  dueFilterBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: theme.colors.primary,
+    backgroundColor: '#fff',
+  },
+  dueFilterBtnActive: {
+    backgroundColor: theme.colors.primary,
+  },
+  dueCheckbox: {
+    width: 14,
+    height: 14,
+    borderRadius: 4,
+    borderWidth: 1.5,
+    borderColor: theme.colors.primary,
+    backgroundColor: '#fff',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dueCheckboxActive: {
+    borderColor: '#fff',
+  },
+  dueFilterText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: theme.colors.primary,
+  },
+  emptyText: {
+    textAlign: 'center',
+    color: theme.colors.textMuted,
+    marginTop: 28,
+    fontSize: 13,
+    fontWeight: '600',
+  },
 });

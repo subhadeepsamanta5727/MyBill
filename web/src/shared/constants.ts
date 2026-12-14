@@ -10,7 +10,7 @@ export type PartyType = (typeof PARTY_TYPES)[number];
 export const INVOICE_TYPES = ['SALE', 'PURCHASE', 'ESTIMATE', 'CREDIT_NOTE'] as const;
 export type InvoiceType = (typeof INVOICE_TYPES)[number];
 
-export const PAYMENT_MODES = ['CASH', 'UPI', 'BANK_TRANSFER', 'CARD', 'CHEQUE', 'CREDIT'] as const;
+export const PAYMENT_MODES = ['CASH', 'UPI', 'BANK_TRANSFER', 'CHEQUE', 'CREDIT'] as const;
 export type PaymentMode = (typeof PAYMENT_MODES)[number];
 
 export const USER_ROLES = ['ADMIN', 'CASHIER', 'ACCOUNTANT'] as const;

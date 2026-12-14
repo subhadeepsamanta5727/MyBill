@@ -16,6 +16,8 @@ export interface IPayment extends Document {
   discountPaise: number;
   mode: 'CASH' | 'UPI' | 'BANK_TRANSFER' | 'CARD' | 'CHEQUE';
   referenceNo: string;
+  proofImageUrl?: string;
+  proofImagePublicId?: string;
   notes: string;
   allocations: IPaymentAllocation[];
   createdBy?: Types.ObjectId;
@@ -38,6 +40,8 @@ const paymentSchema = new Schema<IPayment>(
       default: 'UPI',
     },
     referenceNo: { type: String, default: '' },
+    proofImageUrl: { type: String, default: '', trim: true },
+    proofImagePublicId: { type: String, default: '', trim: true },
     notes: { type: String, default: '' },
     allocations: [
       {

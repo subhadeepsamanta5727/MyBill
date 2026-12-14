@@ -239,6 +239,21 @@ export function ItemsSheetPage() {
   const patchMutateRef = useRef(patchMutation.mutate);
   patchMutateRef.current = patchMutation.mutate;
 
+  const bulkPatchMutation = useMutation({
+    mutationFn: (updates: Array<{ id: string; patch: Partial<ItemRecord> }>) =>
+      apiFetch<{ updated: number }>('/api/items/bulk-fields', {
+        method: 'PATCH',
+        body: JSON.stringify({ updates }),
+      }),
+    onSuccess: (res) => {
+      qc.invalidateQueries({ queryKey: ['items'] });
+      qc.invalidateQueries({ queryKey: ['categories'] });
+      qc.invalidateQueries({ queryKey: ['dashboard'] });
+      notify(`Updated ${res.updated} item(s)`);
+    },
+    onError: (err: Error) => notify(`Bulk Update Error: ${err.message}`),
+  });
+
   const createCategoryMutation = useMutation({
     mutationFn: (name: string) =>
       apiFetch<CategoryRecord>('/api/categories', {
@@ -506,6 +521,7 @@ export function ItemsSheetPage() {
         meta: {
           align: 'right',
           editable: true,
+          allowBulkEdit: true,
           inputType: 'select',
           options: GST_RATES.map((g) => ({ label: `${g}%`, value: String(g) })),
           getEditValue: (r) => String(r.gstRate),
@@ -627,6 +643,7 @@ export function ItemsSheetPage() {
         meta: {
           align: 'right',
           editable: true,
+          allowBulkEdit: true,
           inputType: 'number',
           getEditValue: (r) => String(getEffectiveDiscount(r, 'sale')),
           parseEditValue: (raw, row) => {
@@ -680,6 +697,7 @@ export function ItemsSheetPage() {
         meta: {
           align: 'right',
           editable: true,
+          allowBulkEdit: true,
           inputType: 'number',
           getEditValue: (r) => String(getEffectiveDiscount(r, 'purchase')),
           parseEditValue: (raw, row) => {
@@ -796,7 +814,7 @@ export function ItemsSheetPage() {
             Items Master Sheet
           </h1>
           <p className="text-xs text-neutral-500">
-            Arrow/Tab navigate • Enter inline edit • Esc cancel • Ctrl+V paste TSV from Excel/Sheets
+            Arrow/Tab navigate • Enter inline edit • Drag corner handle to fill down • Click "All" in Sell/Pur Disc % header or Shift+Click to bulk edit • Ctrl+V paste TSV
           </p>
         </div>
 
@@ -899,6 +917,11 @@ export function ItemsSheetPage() {
           }
           onCommitCell={async (row, _colId, patch) => {
             await patchMutation.mutateAsync({ id: row._id, patch });
+          }}
+          onCommitBatch={async (updates) => {
+            await bulkPatchMutation.mutateAsync(
+              updates.map((u) => ({ id: u.row._id, patch: u.patch }))
+            );
           }}
           onPasteTsv={async (rows) => {
             await bulkPasteMutation.mutateAsync(rows);

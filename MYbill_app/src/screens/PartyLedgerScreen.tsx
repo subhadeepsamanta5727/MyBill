@@ -1,0 +1,482 @@
+import React, { useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { useRoute } from '@react-navigation/native';
+import { useQuery } from '@tanstack/react-query';
+import * as Print from 'expo-print';
+import * as Sharing from 'expo-sharing';
+import { Pencil, Share2 } from 'lucide-react-native';
+import { apiFetch } from '../api/client';
+import { DateFilterBar } from '../components/DateFilterBar';
+import { PaginatorBar } from '../components/PaginatorBar';
+import { PartyFormModal } from '../components/PartyFormModal';
+import { formatINR, getStateName } from '../shared';
+import { theme } from '../theme';
+import type { BusinessProfileDto, PartyLedgerResponse, PartyRecord } from '../types/api';
+import {
+  buildDateQueryString,
+  formatShortDate,
+  type DateFilterPreset,
+} from '../utils/datePresets';
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function buildLedgerPdfHtml(
+  party: PartyRecord,
+  data: PartyLedgerResponse,
+  profile?: BusinessProfileDto
+): string {
+  const accent = profile?.invoiceColor ?? '#dc2626';
+  const openingRowHtml = `
+    <tr style="background:#fffbeb;font-weight:bold;">
+      <td>Start</td>
+      <td>OPENING B/F</td>
+      <td>—</td>
+      <td style="text-align:right;color:#9ca3af;">—</td>
+      <td style="text-align:right;color:#9ca3af;">—</td>
+      <td style="text-align:right;font-weight:bold;">${formatINR(data.summary.openingBalancePaise, true)}</td>
+    </tr>`;
+  const rowsHtml =
+    openingRowHtml +
+    (data.ledger.length === 0
+      ? `<tr><td colspan="6" style="text-align:center;color:#6b7280;padding:14px;">No ledger entries in this period.</td></tr>`
+      : data.ledger
+          .map(
+            (row) => `
+          <tr>
+            <td>${escapeHtml(formatShortDate(row.createdAt))}</td>
+            <td>${escapeHtml(row.refType)}</td>
+            <td style="font-family:monospace;">${escapeHtml(row.refNumber)}</td>
+            <td style="text-align:right;color:#b91c1c;">${row.debitPaise > 0 ? formatINR(row.debitPaise) : '—'}</td>
+            <td style="text-align:right;color:#047857;">${row.creditPaise > 0 ? formatINR(row.creditPaise) : '—'}</td>
+            <td style="text-align:right;font-weight:bold;">${formatINR(row.balanceAfterPaise, true)}</td>
+          </tr>`
+          )
+          .join(''));
+  const footerRowHtml = `
+    <tr style="background:#fef2f2;font-weight:bold;color:#b91c1c;">
+      <td colspan="3">Closing Balance / Totals (${data.ledger.length} entries)</td>
+      <td style="text-align:right;">${formatINR(data.summary.totalDebitPaise)}</td>
+      <td style="text-align:right;color:#047857;">${formatINR(data.summary.totalCreditPaise)}</td>
+      <td style="text-align:right;">${formatINR(data.summary.closingBalancePaise, true)}</td>
+    </tr>`;
+
+  return `
+    <html>
+      <head>
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <style>
+          body { font-family: Arial, sans-serif; padding: 18px; color: #111827; font-size: 12px; }
+          .head { border-bottom: 2px solid ${accent}; padding-bottom: 10px; margin-bottom: 12px; }
+          .brand { font-size: 18px; font-weight: bold; color: ${accent}; }
+          .party { background: #fef2f2; border: 1px solid #fecaca; padding: 10px; border-radius: 8px; margin-bottom: 12px; }
+          .kpis { display: flex; gap: 8px; margin-bottom: 12px; }
+          .kpi { flex: 1; border: 1px solid #e5e7eb; border-radius: 6px; padding: 8px; }
+          .kpi-label { font-size: 10px; color: #6b7280; }
+          .kpi-val { font-size: 14px; font-weight: bold; margin-top: 2px; }
+          table { width: 100%; border-collapse: collapse; }
+          th { background: ${accent}; color: #fff; text-align: left; padding: 6px; font-size: 11px; }
+          td { border-bottom: 1px solid #e5e7eb; padding: 6px; font-size: 11px; }
+        </style>
+      </head>
+      <body>
+        <div class="head">
+          <div class="brand">${escapeHtml(profile?.tradeName ?? 'MyBill')} — Party Statement</div>
+          <div>${escapeHtml(profile?.address ?? '')}</div>
+        </div>
+        <div class="party">
+          <strong>${escapeHtml(party.name)}</strong> (${escapeHtml(party.type)})<br/>
+          ${party.phone ? `Phone: ${escapeHtml(party.phone)} | ` : ''}${party.gstin ? `GSTIN: ${escapeHtml(party.gstin)} | ` : ''}${escapeHtml(getStateName(party.stateCode))}
+          ${party.address ? `<br/>${escapeHtml(party.address)}` : ''}
+        </div>
+        <div class="kpis">
+          <div class="kpi"><div class="kpi-label">Opening</div><div class="kpi-val">${formatINR(data.summary.openingBalancePaise, true)}</div></div>
+          <div class="kpi"><div class="kpi-label">Debit (+)</div><div class="kpi-val">${formatINR(data.summary.totalDebitPaise)}</div></div>
+          <div class="kpi"><div class="kpi-label">Credit (-)</div><div class="kpi-val">${formatINR(data.summary.totalCreditPaise)}</div></div>
+          <div class="kpi"><div class="kpi-label">Closing</div><div class="kpi-val" style="color:${accent}">${formatINR(data.summary.closingBalancePaise, true)}</div></div>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Type</th>
+              <th>Ref #</th>
+              <th style="text-align:right">Debit</th>
+              <th style="text-align:right">Credit</th>
+              <th style="text-align:right">Balance</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+          <tfoot>${footerRowHtml}</tfoot>
+        </table>
+      </body>
+    </html>`;
+}
+
+export function PartyLedgerScreen() {
+  const route = useRoute<any>();
+  const initialParty = route.params?.party as PartyRecord;
+  const [partyState, setPartyState] = useState<PartyRecord>(initialParty);
+  const [editOpen, setEditOpen] = useState(false);
+  const [datePreset, setDatePreset] = useState<DateFilterPreset>('ALL');
+  const [page, setPage] = useState(1);
+
+  const qs = buildDateQueryString(datePreset);
+
+  const profileQuery = useQuery({
+    queryKey: ['business-profile'],
+    queryFn: () => apiFetch<BusinessProfileDto>('/api/business-profile'),
+  });
+
+  const ledgerQuery = useQuery({
+    queryKey: ['party-ledger', initialParty._id, datePreset],
+    queryFn: () => apiFetch<PartyLedgerResponse>(`/api/parties/${initialParty._id}/ledger${qs}`),
+  });
+
+  const party = ledgerQuery.data?.party ?? partyState;
+  const summary = ledgerQuery.data?.summary;
+  const rows = ledgerQuery.data?.ledger ?? [];
+  const pageSize = 25;
+  const paged = rows.slice((page - 1) * pageSize, page * pageSize);
+
+  async function handleSharePdf() {
+    if (!ledgerQuery.data) return;
+    try {
+      const html = buildLedgerPdfHtml(party, ledgerQuery.data, profileQuery.data);
+      const { uri } = await Print.printToFileAsync({ html });
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(uri, {
+          mimeType: 'application/pdf',
+          dialogTitle: `${party.name} Statement`,
+        });
+      } else {
+        Alert.alert('PDF Saved', uri);
+      }
+    } catch (err) {
+      Alert.alert('Share Error', err instanceof Error ? err.message : 'Unable to export PDF');
+    }
+  }
+
+  return (
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={styles.content}
+      refreshControl={
+        <RefreshControl
+          refreshing={ledgerQuery.isRefetching}
+          onRefresh={() => {
+            void ledgerQuery.refetch();
+          }}
+          colors={[theme.colors.primary]}
+        />
+      }
+    >
+      {/* Top Customer / Supplier Details Card */}
+      <View style={styles.partyCard}>
+        <View style={styles.rowBetween}>
+          <View style={{ flex: 1 }}>
+            <View style={styles.nameRow}>
+              <Text style={styles.partyName}>{party.name}</Text>
+              <TouchableOpacity onPress={() => setEditOpen(true)} style={styles.editBtn}>
+                <Pencil size={13} color={theme.colors.primary} />
+                <Text style={styles.editBtnText}>Edit</Text>
+              </TouchableOpacity>
+            </View>
+            <View style={styles.badgeRow}>
+              <View style={styles.typePill}>
+                <Text style={styles.typePillText}>{party.type}</Text>
+              </View>
+              <Text style={styles.metaText}>{getStateName(party.stateCode)}</Text>
+            </View>
+          </View>
+          <TouchableOpacity
+            onPress={() => void handleSharePdf()}
+            disabled={!ledgerQuery.data}
+            style={[styles.pdfBtn, !ledgerQuery.data && { opacity: 0.5 }]}
+          >
+            <Share2 size={14} color="#fff" />
+            <Text style={styles.pdfBtnText}>PDF</Text>
+          </TouchableOpacity>
+        </View>
+
+        <View style={styles.detailGrid}>
+          {Boolean(party.phone) && <Text style={styles.detailLine}>Phone: {party.phone}</Text>}
+          {Boolean(party.email) && <Text style={styles.detailLine}>Email: {party.email}</Text>}
+          {Boolean(party.gstin) && <Text style={styles.detailLine}>GSTIN: {party.gstin}</Text>}
+          {Boolean(party.address) && <Text style={styles.detailLine}>Address: {party.address}</Text>}
+          {!party.phone && !party.email && !party.gstin && !party.address && (
+            <Text style={styles.metaText}>No additional contact details added.</Text>
+          )}
+        </View>
+      </View>
+
+      {/* Date Filter Bar */}
+      <View style={styles.filterBox}>
+        <DateFilterBar
+          value={datePreset}
+          presets={['TODAY', 'MONTH', 'ALL']}
+          onChange={(p) => {
+            setDatePreset(p);
+            setPage(1);
+          }}
+        />
+      </View>
+
+      {ledgerQuery.isLoading ? (
+        <ActivityIndicator style={{ marginTop: 32 }} color={theme.colors.primary} size="large" />
+      ) : (
+        <>
+          {/* 4 Summary Cards: Opening, Debit, Credit, Closing */}
+          <View style={styles.kpiGrid}>
+            <View style={styles.kpiCard}>
+              <Text style={styles.kpiLabel}>Opening Balance</Text>
+              <Text style={styles.kpiVal}>
+                {formatINR(summary?.openingBalancePaise ?? 0, true)}
+              </Text>
+            </View>
+            <View style={styles.kpiCard}>
+              <Text style={styles.kpiLabel}>Debit (+)</Text>
+              <Text style={[styles.kpiVal, { color: theme.colors.danger }]}>
+                {formatINR(summary?.totalDebitPaise ?? 0)}
+              </Text>
+            </View>
+            <View style={styles.kpiCard}>
+              <Text style={styles.kpiLabel}>Credit (-)</Text>
+              <Text style={[styles.kpiVal, { color: theme.colors.success }]}>
+                {formatINR(summary?.totalCreditPaise ?? 0)}
+              </Text>
+            </View>
+            <View style={[styles.kpiCard, styles.closingCard]}>
+              <Text style={[styles.kpiLabel, { color: theme.colors.primaryDark }]}>
+                Closing Balance
+              </Text>
+              <Text style={[styles.kpiVal, { color: theme.colors.primary }]}>
+                {formatINR(summary?.closingBalancePaise ?? 0, true)}
+              </Text>
+            </View>
+          </View>
+
+          {/* Proper Ledger Table */}
+          <View style={styles.ledgerBox}>
+            <View style={styles.tableHeader}>
+              <Text style={[styles.thText, { flex: 1.5 }]}>Date / Particulars</Text>
+              <Text style={[styles.thText, styles.thRight]}>Debit</Text>
+              <Text style={[styles.thText, styles.thRight]}>Credit</Text>
+              <Text style={[styles.thText, styles.thRight]}>Balance</Text>
+            </View>
+
+            {page === 1 && summary && (
+              <View style={styles.openingRow}>
+                <View style={{ flex: 1.5, paddingRight: 6 }}>
+                  <Text style={styles.openingTitle}>OPENING B/F</Text>
+                  <Text style={styles.dateText}>Opening Balance</Text>
+                </View>
+                <Text style={styles.cellDash}>—</Text>
+                <Text style={styles.cellDash}>—</Text>
+                <Text style={[styles.cellNum, styles.cellBal]}>
+                  {formatINR(summary.openingBalancePaise, true)}
+                </Text>
+              </View>
+            )}
+
+            {paged.length === 0 ? (
+              <Text style={styles.emptyText}>No ledger entries recorded for this period.</Text>
+            ) : (
+              paged.map((row, idx) => (
+                <View
+                  key={row._id}
+                  style={[styles.tableRow, idx % 2 === 1 && styles.tableRowAlt]}
+                >
+                  <View style={{ flex: 1.5, paddingRight: 6 }}>
+                    <Text style={styles.refText}>
+                      {row.refType} • {row.refNumber}
+                    </Text>
+                    <Text style={styles.dateText}>{formatShortDate(row.createdAt)}</Text>
+                    {Boolean(row.note) && <Text style={styles.noteText}>{row.note}</Text>}
+                  </View>
+                  <Text style={[styles.cellNum, { color: theme.colors.danger }]}>
+                    {row.debitPaise > 0 ? formatINR(row.debitPaise) : '—'}
+                  </Text>
+                  <Text style={[styles.cellNum, { color: theme.colors.success }]}>
+                    {row.creditPaise > 0 ? formatINR(row.creditPaise) : '—'}
+                  </Text>
+                  <Text style={[styles.cellNum, styles.cellBal]}>
+                    {formatINR(row.balanceAfterPaise, true)}
+                  </Text>
+                </View>
+              ))
+            )}
+
+            {summary && (
+              <View style={styles.closingFooterRow}>
+                <View style={{ flex: 1.5, paddingRight: 6 }}>
+                  <Text style={styles.closingFooterTitle}>Closing / Totals</Text>
+                  <Text style={styles.dateText}>{rows.length} entries</Text>
+                </View>
+                <Text style={[styles.cellNum, styles.closingFooterNum, { color: theme.colors.danger }]}>
+                  {formatINR(summary.totalDebitPaise)}
+                </Text>
+                <Text style={[styles.cellNum, styles.closingFooterNum, { color: theme.colors.success }]}>
+                  {formatINR(summary.totalCreditPaise)}
+                </Text>
+                <Text style={[styles.cellNum, styles.closingFooterBal]}>
+                  {formatINR(summary.closingBalancePaise, true)}
+                </Text>
+              </View>
+            )}
+          </View>
+
+          <PaginatorBar page={page} totalItems={rows.length} pageSize={pageSize} onPageChange={setPage} />
+        </>
+      )}
+
+      <PartyFormModal
+        visible={editOpen}
+        party={party}
+        onClose={() => setEditOpen(false)}
+        onSaved={(updated) => setPartyState(updated)}
+      />
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: theme.colors.bg },
+  content: { padding: 12, gap: 10, paddingBottom: 28 },
+  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 },
+  partyCard: {
+    backgroundColor: '#fff',
+    borderRadius: 14,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+  },
+  partyName: { fontSize: 18, fontWeight: '900', color: theme.colors.text, flexShrink: 1 },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+  editBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+    backgroundColor: theme.colors.primarySoft,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+  },
+  editBtnText: { fontSize: 11, fontWeight: '800', color: theme.colors.primary },
+  badgeRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 },
+  typePill: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+    backgroundColor: theme.colors.primarySoft,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+  },
+  typePillText: { fontSize: 10, fontWeight: '800', color: theme.colors.primary },
+  metaText: { fontSize: 12, color: theme.colors.textMuted },
+  detailGrid: { marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#f3f4f6', gap: 3 },
+  detailLine: { fontSize: 12, color: theme.colors.text, fontWeight: '600' },
+  pdfBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: theme.colors.primary,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+  },
+  pdfBtnText: { color: '#fff', fontSize: 12, fontWeight: '800' },
+  filterBox: {
+    backgroundColor: '#fff',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingBottom: 8,
+    paddingTop: 2,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+  },
+  kpiGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  kpiCard: {
+    width: '48.7%',
+    backgroundColor: '#fff',
+    borderRadius: 12,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+  },
+  closingCard: {
+    backgroundColor: '#fef2f2',
+    borderColor: theme.colors.primary,
+  },
+  kpiLabel: { fontSize: 11, fontWeight: '700', color: theme.colors.textMuted },
+  kpiVal: { fontSize: 17, fontWeight: '900', color: theme.colors.text, marginTop: 3 },
+  ledgerBox: {
+    backgroundColor: '#fff',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    overflow: 'hidden',
+  },
+  tableHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: theme.colors.primary,
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+  },
+  thText: { color: '#fff', fontSize: 11, fontWeight: '800' },
+  thRight: { flex: 0.9, textAlign: 'right' },
+  tableRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#f3f4f6',
+  },
+  tableRowAlt: { backgroundColor: '#fffbfb' },
+  refText: { fontSize: 12, fontWeight: '800', color: theme.colors.text },
+  dateText: { fontSize: 10, color: theme.colors.textMuted, marginTop: 1 },
+  noteText: { fontSize: 10, color: theme.colors.textMuted, marginTop: 2 },
+  cellNum: { flex: 0.9, textAlign: 'right', fontSize: 11, fontWeight: '700' },
+  cellBal: { fontWeight: '900', color: theme.colors.text },
+  cellDash: { flex: 0.9, textAlign: 'right', fontSize: 11, color: theme.colors.textMuted },
+  openingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+    backgroundColor: '#fffbeb',
+    borderBottomWidth: 1,
+    borderBottomColor: '#fde68a',
+  },
+  openingTitle: { fontSize: 11, fontWeight: '800', color: '#92400e' },
+  closingFooterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+    paddingVertical: 11,
+    backgroundColor: '#fef2f2',
+    borderTopWidth: 2,
+    borderTopColor: theme.colors.border,
+  },
+  closingFooterTitle: { fontSize: 11, fontWeight: '900', color: theme.colors.primaryDark },
+  closingFooterNum: { fontWeight: '900' },
+  closingFooterBal: { fontWeight: '900', color: theme.colors.primary },
+  emptyText: { padding: 24, textAlign: 'center', fontSize: 13, color: theme.colors.textMuted },
+});

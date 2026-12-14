@@ -10,10 +10,16 @@ import {
 } from '@mybill/shared';
 import { apiFetch } from '../../api/client';
 import { Modal } from '../common/Modal';
+import {
+  ProofImageField,
+  needsPaymentProof,
+  uploadProofImageIfPresent,
+} from '../common/ProofImageField';
+import type { CompressedBillImage } from '../../utils/imageCompress';
 
-type SettlementMode = 'UPI' | 'CASH' | 'CARD' | 'BANK_TRANSFER' | 'CHEQUE';
+type SettlementMode = 'UPI' | 'CASH' | 'BANK_TRANSFER' | 'CHEQUE';
 
-const SETTLEMENT_MODES: SettlementMode[] = ['UPI', 'CASH', 'CARD', 'BANK_TRANSFER', 'CHEQUE'];
+const SETTLEMENT_MODES: SettlementMode[] = ['UPI', 'CASH', 'BANK_TRANSFER', 'CHEQUE'];
 
 export interface InvoiceRecord {
   _id: string;
@@ -48,6 +54,7 @@ export interface InvoiceRecord {
     itemName: string;
     sku: string;
     hsnCode: string;
+    serialNumber?: string;
     unitUsed: 'BASE' | 'SECONDARY';
     unitLabel: string;
     enteredQty: number;
@@ -88,6 +95,8 @@ export interface InvoiceRecord {
   paymentMode: string;
   isQuickSale?: boolean;
   challanNumber?: string;
+  billImageUrl?: string;
+  billImagePublicId?: string;
   notes: string;
   customerSignatureDataUrl?: string;
 }
@@ -112,6 +121,8 @@ export function UpiQrModal({
   const [autoSyncPaid, setAutoSyncPaid] = useState(true);
   const [utrRef, setUtrRef] = useState('');
   const [copied, setCopied] = useState(false);
+  const [proofPhoto, setProofPhoto] = useState<CompressedBillImage | null>(null);
+  const [proofErr, setProofErr] = useState('');
 
   useEffect(() => {
     if (invoice) {
@@ -121,6 +132,8 @@ export function UpiQrModal({
       setDiscountRupees('');
       setAutoSyncPaid(true);
       setUtrRef('');
+      setProofPhoto(null);
+      setProofErr('');
       setPayMode('UPI');
     }
   }, [invoice?._id, invoice?.balanceDuePaise]);
@@ -142,6 +155,9 @@ export function UpiQrModal({
       if (totalSettledPaise > invoice.balanceDuePaise) {
         throw new Error('Paid amount + Discount cannot exceed Balance Due');
       }
+      const proof = needsPaymentProof(payMode)
+        ? await uploadProofImageIfPresent(proofPhoto)
+        : { url: '', publicId: '' };
       await apiFetch('/api/payments', {
         method: 'POST',
         body: JSON.stringify({
@@ -151,6 +167,8 @@ export function UpiQrModal({
           discountPaise: enteredDiscountPaise,
           mode: payMode,
           referenceNo: utrRef.trim() || `${payMode}-${invoice.invoiceNumber}`,
+          proofImageUrl: proof.url,
+          proofImagePublicId: proof.publicId,
           notes: `Payment recorded for ${invoice.invoiceNumber}`,
           allocations: [
             {
@@ -169,6 +187,7 @@ export function UpiQrModal({
       qc.invalidateQueries({ queryKey: ['dashboard'] });
       qc.invalidateQueries({ queryKey: ['report-day-book'] });
       qc.invalidateQueries({ queryKey: ['report-party-stmt'] });
+      setProofPhoto(null);
       onInvoiceUpdated?.(updated);
     },
   });
@@ -361,6 +380,23 @@ export function UpiQrModal({
                 />
               </div>
             </div>
+            {needsPaymentProof(payMode) && (
+              <div className="space-y-1">
+                <ProofImageField
+                  value={proofPhoto}
+                  onChange={setProofPhoto}
+                  label={
+                    payMode === 'CHEQUE'
+                      ? 'Cheque Photo (Optional)'
+                      : 'Bank Transfer Proof (Optional)'
+                  }
+                  onError={setProofErr}
+                />
+                {proofErr && (
+                  <p className="text-[11px] font-semibold text-red-700">{proofErr}</p>
+                )}
+              </div>
+            )}
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-100 bg-white px-3 py-2 text-[11px]">
               <span className="text-neutral-600 tabular-nums">
                 Settled: <strong className="text-neutral-900">{formatINR(totalSettledPaise)}</strong>

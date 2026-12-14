@@ -1,7 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDownLeft, ArrowUpRight, CheckCircle2, Plus, Search } from 'lucide-react';
-import { formatINR, paiseToRupeesInput, rupeesToPaise } from '@mybill/shared';
+import { ArrowDownLeft, ArrowUpRight, CheckCircle2, Image as ImageIcon, Plus, QrCode, Search } from 'lucide-react';
+import {
+  formatINR,
+  paiseToRupeesInput,
+  rupeesToPaise,
+  type BusinessProfileDto,
+} from '@mybill/shared';
 import { apiFetch } from '../api/client';
 import {
   buildDatePresetQuery,
@@ -10,8 +15,16 @@ import {
   PaginationBar,
   type DatePreset,
 } from '../components/common/ListFilterPagination';
+import {
+  ProofImageField,
+  ProofImageViewerModal,
+  needsPaymentProof,
+  uploadProofImageIfPresent,
+} from '../components/common/ProofImageField';
+import { QuickUpiQrModal } from '../components/pos/QuickUpiQrModal';
 import type { InvoiceRecord } from '../components/pos/UpiQrModal';
 import type { PartyRecord } from '../store/posStore';
+import type { CompressedBillImage } from '../utils/imageCompress';
 
 interface PaymentRecord {
   _id: string;
@@ -23,9 +36,20 @@ interface PaymentRecord {
   discountPaise?: number;
   mode: string;
   referenceNo: string;
+  proofImageUrl?: string;
   notes: string;
   allocations: { invoiceNumber: string; allocatedPaise: number }[];
 }
+
+const PAY_MODES: {
+  id: 'UPI' | 'CASH' | 'BANK_TRANSFER' | 'CHEQUE';
+  label: string;
+}[] = [
+  { id: 'UPI', label: 'UPI' },
+  { id: 'CASH', label: 'Cash' },
+  { id: 'BANK_TRANSFER', label: 'Bank Transfer' },
+  { id: 'CHEQUE', label: 'Cheque' },
+];
 
 export function PaymentsPage() {
   const qc = useQueryClient();
@@ -33,11 +57,14 @@ export function PaymentsPage() {
   const [partyId, setPartyId] = useState('');
   const [amountRupees, setAmountRupees] = useState('0.00');
   const [discountRupees, setDiscountRupees] = useState('');
-  const [mode, setMode] = useState<'UPI' | 'CASH' | 'BANK_TRANSFER' | 'CARD' | 'CHEQUE'>('UPI');
+  const [mode, setMode] = useState<'UPI' | 'CASH' | 'BANK_TRANSFER' | 'CHEQUE'>('UPI');
   const [referenceNo, setReferenceNo] = useState('');
   const [notes, setNotes] = useState('');
   const [allocMap, setAllocMap] = useState<Record<string, number>>({});
   const [msg, setMsg] = useState('');
+  const [showUpiQrModal, setShowUpiQrModal] = useState(false);
+  const [proofPhoto, setProofPhoto] = useState<CompressedBillImage | null>(null);
+  const [photoViewer, setPhotoViewer] = useState<{ url: string; title: string } | null>(null);
 
   const [listDirectionFilter, setListDirectionFilter] = useState<'ALL' | 'IN' | 'OUT'>('ALL');
   const [datePreset, setDatePreset] = useState<DatePreset>('ALL');
@@ -48,6 +75,11 @@ export function PaymentsPage() {
   useEffect(() => {
     setPage(1);
   }, [listDirectionFilter, datePreset, search]);
+
+  const { data: profile } = useQuery({
+    queryKey: ['business-profile'],
+    queryFn: () => apiFetch<BusinessProfileDto>('/api/business-profile'),
+  });
 
   const { data: parties = [] } = useQuery({
     queryKey: ['parties'],
@@ -123,12 +155,15 @@ export function PaymentsPage() {
   const totalSettledPreview = amountPaisePreview + discountPaisePreview;
 
   const createPaymentMutation = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
       const amountPaise = Math.max(0, rupeesToPaise(amountRupees));
       const discountPaise = Math.max(0, rupeesToPaise(discountRupees));
       const allocations = Object.entries(allocMap)
         .filter(([, paise]) => paise > 0)
         .map(([invoiceId, allocatedPaise]) => ({ invoiceId, allocatedPaise }));
+      const proof = needsPaymentProof(mode)
+        ? await uploadProofImageIfPresent(proofPhoto)
+        : { url: '', publicId: '' };
 
       return apiFetch<PaymentRecord>('/api/payments', {
         method: 'POST',
@@ -139,6 +174,8 @@ export function PaymentsPage() {
           discountPaise,
           mode,
           referenceNo,
+          proofImageUrl: proof.url,
+          proofImagePublicId: proof.publicId,
           notes,
           allocations,
         }),
@@ -156,6 +193,7 @@ export function PaymentsPage() {
       setAmountRupees('0.00');
       setDiscountRupees('');
       setReferenceNo('');
+      setProofPhoto(null);
       setNotes('');
       setMsg(
         `Recorded ${created.paymentNumber} (${formatINR(created.amountPaise)}${
@@ -282,20 +320,42 @@ export function PaymentsPage() {
               </div>
             )}
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-3">
               <div>
-                <label className="mb-1 block font-semibold">Mode</label>
-                <select
-                  value={mode}
-                  onChange={(e) => setMode(e.target.value as typeof mode)}
-                  className="w-full rounded-lg border border-red-200 px-3 py-2 outline-none focus:border-red-600"
-                >
-                  <option value="UPI">UPI</option>
-                  <option value="CASH">CASH</option>
-                  <option value="BANK_TRANSFER">BANK TRANSFER</option>
-                  <option value="CARD">CARD</option>
-                  <option value="CHEQUE">CHEQUE</option>
-                </select>
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <label className="font-semibold">Mode</label>
+                  {direction === 'IN' && mode === 'UPI' && (
+                    <button
+                      type="button"
+                      onClick={() => setShowUpiQrModal(true)}
+                      className="inline-flex items-center gap-1 rounded-full border border-red-200 bg-red-50 px-2.5 py-0.5 text-[11px] font-bold text-red-700 hover:bg-red-100"
+                    >
+                      <QrCode className="h-3 w-3" />
+                      Show QR
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {PAY_MODES.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        setMode(m.id);
+                        if (m.id === 'UPI' && direction === 'IN') {
+                          setShowUpiQrModal(true);
+                        }
+                      }}
+                      className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition ${
+                        mode === m.id
+                          ? 'bg-red-600 text-white shadow-sm'
+                          : 'border border-red-200 bg-red-50/40 text-red-800 hover:bg-red-100'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
               </div>
               <div>
                 <label className="mb-1 block font-semibold">UTR / Reference No.</label>
@@ -306,6 +366,21 @@ export function PaymentsPage() {
                   className="w-full rounded-lg border border-red-200 px-3 py-2 outline-none focus:border-red-600"
                 />
               </div>
+
+              {needsPaymentProof(mode) && (
+                <ProofImageField
+                  value={proofPhoto}
+                  onChange={setProofPhoto}
+                  label={
+                    mode === 'CHEQUE'
+                      ? 'Cheque Photo (Optional)'
+                      : 'Bank Transfer Proof (Optional)'
+                  }
+                  onError={(err) => {
+                    if (err) setMsg(`Error: ${err}`);
+                  }}
+                />
+              )}
             </div>
 
             {/* Open Invoices Allocation */}
@@ -445,6 +520,21 @@ export function PaymentsPage() {
                             {p.referenceNo}
                           </div>
                         )}
+                        {p.proofImageUrl && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPhotoViewer({
+                                url: p.proofImageUrl!,
+                                title: `${p.paymentNumber} — Payment Proof`,
+                              })
+                            }
+                            className="mt-1 inline-flex items-center gap-1 rounded border border-red-200 bg-red-50 px-1.5 py-0.5 text-[10px] font-bold text-red-700 hover:bg-red-100"
+                          >
+                            <ImageIcon className="h-3 w-3" />
+                            Photo
+                          </button>
+                        )}
                       </td>
                       <td className="px-3 py-2.5">
                         {p.allocations.length > 0 ? (
@@ -490,6 +580,33 @@ export function PaymentsPage() {
           />
         </div>
       </div>
+
+      <QuickUpiQrModal
+        open={showUpiQrModal && direction === 'IN'}
+        onClose={() => setShowUpiQrModal(false)}
+        upiId={profile?.upiId}
+        payeeName={profile?.upiPayeeName}
+        tradeName={profile?.tradeName}
+        amountPaise={amountPaisePreview}
+        referenceLabel="PAYMENT-IN"
+        note={notes || 'Payment Receipt'}
+        onConfirmAction={
+          amountPaisePreview > 0 && Boolean(partyId)
+            ? () => {
+                setShowUpiQrModal(false);
+                createPaymentMutation.mutate();
+              }
+            : undefined
+        }
+        confirmLabel={
+          amountPaisePreview > 0
+            ? `Done • Record Payment (${formatINR(amountPaisePreview)})`
+            : undefined
+        }
+        confirmDisabled={createPaymentMutation.isPending}
+      />
+
+      <ProofImageViewerModal photo={photoViewer} onClose={() => setPhotoViewer(null)} />
     </div>
   );
 }

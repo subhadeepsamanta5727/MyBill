@@ -5,7 +5,7 @@ import { sessionOpts, withDbTransaction } from '../db/connect.js';
 import { requireAuth } from '../middleware/auth.js';
 import { AppError } from '../middleware/errorHandler.js';
 import { Category } from '../models/Category.js';
-import { Item } from '../models/Item.js';
+import { Item, type IItem } from '../models/Item.js';
 import { StockLedger } from '../models/StockLedger.js';
 
 export const itemRouter = Router();
@@ -72,6 +72,84 @@ itemRouter.post('/', requireAuth, async (req, res, next) => {
   }
 });
 
+const bulkPatchSchema = z.object({
+  updates: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        patch: itemInputSchema.partial(),
+      })
+    )
+    .min(1)
+    .max(2000),
+});
+
+async function applyItemPatch(
+  item: IItem,
+  dto: z.infer<ReturnType<typeof itemInputSchema.partial>>,
+  opts: ReturnType<typeof sessionOpts>
+) {
+  const prevStock = item.currentStockBase;
+  Object.assign(item, dto);
+  if (dto.sku) item.sku = dto.sku.toUpperCase();
+  await item.save(opts);
+
+  if (dto.category) {
+    await Category.updateOne(
+      { nameLower: dto.category.toLowerCase() },
+      { $setOnInsert: { name: dto.category, nameLower: dto.category.toLowerCase() } },
+      { upsert: true, ...opts }
+    );
+  }
+
+  if (dto.currentStockBase !== undefined && dto.currentStockBase !== prevStock) {
+    const delta = roundQty(item.currentStockBase - prevStock);
+    await StockLedger.create(
+      [
+        {
+          itemId: item._id,
+          itemName: item.name,
+          sku: item.sku,
+          refType: 'ADJUSTMENT',
+          refId: item._id,
+          refNumber: 'GRID-EDIT',
+          baseQtyDelta: delta,
+          balanceAfterBase: item.currentStockBase,
+          unitCostPaise: item.purchasePricePaise,
+          note: 'Inline grid stock edit',
+        },
+      ],
+      opts
+    );
+  }
+  return item;
+}
+
+itemRouter.patch('/bulk-fields', requireAuth, async (req, res, next) => {
+  try {
+    const { updates } = bulkPatchSchema.parse(req.body);
+    const result = await withDbTransaction(async (session) => {
+      const opts = sessionOpts(session);
+      const ids = updates.map((u) => u.id);
+      const items = await Item.find({ _id: { $in: ids } }, null, opts);
+      const byId = new Map(items.map((it) => [it._id.toString(), it]));
+
+      let updatedCount = 0;
+      for (const entry of updates) {
+        const item = byId.get(entry.id);
+        if (!item) continue;
+        await applyItemPatch(item, entry.patch, opts);
+        updatedCount += 1;
+      }
+      return { updated: updatedCount };
+    });
+
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
 itemRouter.patch('/:id', requireAuth, async (req, res, next) => {
   try {
     const partialSchema = itemInputSchema.partial();
@@ -81,40 +159,7 @@ itemRouter.patch('/:id', requireAuth, async (req, res, next) => {
       const opts = sessionOpts(session);
       const item = await Item.findById(req.params.id, null, opts);
       if (!item) throw new AppError(404, 'Item not found');
-
-      const prevStock = item.currentStockBase;
-      Object.assign(item, dto);
-      if (dto.sku) item.sku = dto.sku.toUpperCase();
-      await item.save(opts);
-      if (dto.category) {
-        await Category.updateOne(
-          { nameLower: dto.category.toLowerCase() },
-          { $setOnInsert: { name: dto.category, nameLower: dto.category.toLowerCase() } },
-          { upsert: true, ...opts }
-        );
-      }
-
-      if (dto.currentStockBase !== undefined && dto.currentStockBase !== prevStock) {
-        const delta = roundQty(item.currentStockBase - prevStock);
-        await StockLedger.create(
-          [
-            {
-              itemId: item._id,
-              itemName: item.name,
-              sku: item.sku,
-              refType: 'ADJUSTMENT',
-              refId: item._id,
-              refNumber: 'GRID-EDIT',
-              baseQtyDelta: delta,
-              balanceAfterBase: item.currentStockBase,
-              unitCostPaise: item.purchasePricePaise,
-              note: 'Inline grid stock edit',
-            },
-          ],
-          opts
-        );
-      }
-      return item;
+      return applyItemPatch(item, dto, opts);
     });
 
     res.json(updated);

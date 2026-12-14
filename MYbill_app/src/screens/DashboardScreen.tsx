@@ -151,7 +151,7 @@ export function DashboardScreen() {
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.actionTile}
-                onPress={() => navigation.navigate('NewBill')}
+                onPress={() => navigation.navigate('More', { screen: 'NewBill' })}
               >
                 <FilePlus2 size={20} color={theme.colors.primary} />
                 <Text style={styles.actionLabel}>New Bill</Text>
@@ -172,10 +172,10 @@ export function DashboardScreen() {
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.actionTile}
-                onPress={() => navigation.navigate('More', { screen: 'Parties' })}
+                onPress={() => navigation.navigate('Customers')}
               >
                 <Users size={20} color={theme.colors.primary} />
-                <Text style={styles.actionLabel}>Parties</Text>
+                <Text style={styles.actionLabel}>Customers</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.actionTile}
@@ -254,6 +254,7 @@ export function DashboardScreen() {
         invoice={selectedInvoice}
         profile={profile.data}
         onClose={() => setSelectedInvoice(null)}
+        onInvoiceUpdated={(updated) => setSelectedInvoice(updated)}
       />
     </SafeAreaView>
   );

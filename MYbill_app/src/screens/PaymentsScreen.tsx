@@ -12,20 +12,33 @@ import {
   View,
 } from 'react-native';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { Plus, X } from 'lucide-react-native';
+import { Image as ImageIcon, Plus, QrCode, X } from 'lucide-react-native';
 import { apiFetch, queryClient } from '../api/client';
 import { DateFilterBar } from '../components/DateFilterBar';
 import { PaginatorBar } from '../components/PaginatorBar';
+import {
+  ProofImagePicker,
+  ProofPhotoModal,
+  needsMobilePaymentProof,
+  uploadMobileProofPhoto,
+  type CompressedMobilePhoto,
+} from '../components/ProofImagePicker';
+import { UpiQrPopup } from '../components/UpiQrPopup';
 import { formatINR, paiseToRupeesInput, rupeesToPaise } from '../shared';
 import { theme } from '../theme';
-import type { PartyLedgerResponse, PartyRecord, PaymentRecord } from '../types/api';
+import type {
+  BusinessProfileDto,
+  PartyLedgerResponse,
+  PartyRecord,
+  PaymentRecord,
+} from '../types/api';
 import {
   buildDateQueryString,
   formatShortDate,
   type DateFilterPreset,
 } from '../utils/datePresets';
 
-const MODES = ['UPI', 'CASH', 'BANK_TRANSFER', 'CARD', 'CHEQUE'] as const;
+const MODES = ['UPI', 'CASH', 'BANK_TRANSFER', 'CHEQUE'] as const;
 
 export function PaymentsScreen() {
   const [dirTab, setDirTab] = useState<'ALL' | 'IN' | 'OUT'>('ALL');
@@ -33,6 +46,9 @@ export function PaymentsScreen() {
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [modalOpen, setModalOpen] = useState(false);
+  const [upiQrOpen, setUpiQrOpen] = useState(false);
+  const [proofPhoto, setProofPhoto] = useState<CompressedMobilePhoto | null>(null);
+  const [photoViewer, setPhotoViewer] = useState<{ url: string; title: string } | null>(null);
 
   const [direction, setDirection] = useState<'IN' | 'OUT'>('IN');
   const [selectedParty, setSelectedParty] = useState<PartyRecord | null>(null);
@@ -51,6 +67,10 @@ export function PaymentsScreen() {
   const paymentsQuery = useQuery({
     queryKey: ['payments-all', dirTab, datePreset, search],
     queryFn: () => apiFetch<PaymentRecord[]>(`/api/payments${qs}`),
+  });
+  const profileQuery = useQuery({
+    queryKey: ['business-profile'],
+    queryFn: () => apiFetch<BusinessProfileDto>('/api/business-profile'),
   });
   const partiesQuery = useQuery({
     queryKey: ['parties-all'],
@@ -86,10 +106,13 @@ export function PaymentsScreen() {
   }
 
   const createMutation = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
       const allocations = Object.entries(allocMap)
         .filter(([, v]) => v > 0)
         .map(([invoiceId, allocatedPaise]) => ({ invoiceId, allocatedPaise }));
+      const proof = needsMobilePaymentProof(mode)
+        ? await uploadMobileProofPhoto(proofPhoto)
+        : { url: '', publicId: '' };
       return apiFetch<PaymentRecord>('/api/payments', {
         method: 'POST',
         body: JSON.stringify({
@@ -99,16 +122,20 @@ export function PaymentsScreen() {
           discountPaise: rupeesToPaise(discountText || '0'),
           mode,
           referenceNo: referenceNo.trim(),
+          proofImageUrl: proof.url,
+          proofImagePublicId: proof.publicId,
           notes: notes.trim(),
           allocations,
         }),
       });
     },
     onSuccess: () => {
+      setUpiQrOpen(false);
       setModalOpen(false);
       setAmountText('');
       setDiscountText('');
       setReferenceNo('');
+      setProofPhoto(null);
       setNotes('');
       setAllocMap({});
       void queryClient.invalidateQueries({ queryKey: ['payments-all'] });
@@ -201,6 +228,22 @@ export function PaymentsScreen() {
                   {p.partyName} • {formatShortDate(p.paymentDate)} • {p.mode}
                   {p.discountPaise > 0 ? ` • Disc ${formatINR(p.discountPaise)}` : ''}
                 </Text>
+                {Boolean(p.proofImageUrl) && (
+                  <TouchableOpacity
+                    onPress={() =>
+                      setPhotoViewer({
+                        url: p.proofImageUrl!,
+                        title: `${p.paymentNumber} — Proof Photo`,
+                      })
+                    }
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4 }}
+                  >
+                    <ImageIcon size={12} color={theme.colors.primary} />
+                    <Text style={{ fontSize: 11, fontWeight: '800', color: theme.colors.primary }}>
+                      View Proof Photo
+                    </Text>
+                  </TouchableOpacity>
+                )}
               </View>
               <Text
                 style={[
@@ -222,7 +265,12 @@ export function PaymentsScreen() {
           <View style={[styles.modalCard, { maxHeight: '90%' }]}>
             <View style={styles.rowBetween}>
               <Text style={styles.modalTitle}>Record Payment</Text>
-              <TouchableOpacity onPress={() => setModalOpen(false)}>
+              <TouchableOpacity
+                onPress={() => {
+                  setUpiQrOpen(false);
+                  setModalOpen(false);
+                }}
+              >
                 <X size={20} color={theme.colors.text} />
               </TouchableOpacity>
             </View>
@@ -233,6 +281,7 @@ export function PaymentsScreen() {
                     key={d}
                     onPress={() => {
                       setDirection(d);
+                      if (d === 'OUT') setUpiQrOpen(false);
                       setSelectedParty(null);
                       setAllocMap({});
                     }}
@@ -306,12 +355,25 @@ export function PaymentsScreen() {
                 </View>
               </View>
 
-              <Text style={styles.label}>Mode</Text>
+              <View style={[styles.rowBetween, { marginTop: 10, marginBottom: 4 }]}>
+                <Text style={[styles.label, { marginTop: 0, marginBottom: 0 }]}>Mode</Text>
+                {direction === 'IN' && mode === 'UPI' && (
+                  <TouchableOpacity onPress={() => setUpiQrOpen(true)} style={styles.showQrPill}>
+                    <QrCode size={13} color={theme.colors.primary} />
+                    <Text style={styles.showQrText}>Show QR</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
               <View style={[styles.rowGap, { flexWrap: 'wrap' }]}>
                 {MODES.map((m) => (
                   <TouchableOpacity
                     key={m}
-                    onPress={() => setMode(m)}
+                    onPress={() => {
+                      setMode(m);
+                      if (m === 'UPI' && direction === 'IN') {
+                        setUpiQrOpen(true);
+                      }
+                    }}
                     style={[styles.chip, mode === m && styles.chipActive]}
                   >
                     <Text style={[styles.chipText, mode === m && { color: '#fff' }]}>{m}</Text>
@@ -320,6 +382,17 @@ export function PaymentsScreen() {
               </View>
               <Text style={styles.label}>Reference No (Optional)</Text>
               <TextInput value={referenceNo} onChangeText={setReferenceNo} placeholder="UTR / Ref #" style={styles.input} />
+              {needsMobilePaymentProof(mode) && (
+                <ProofImagePicker
+                  value={proofPhoto}
+                  onChange={setProofPhoto}
+                  label={
+                    mode === 'CHEQUE'
+                      ? 'Cheque Photo (Optional)'
+                      : 'Bank Transfer Proof (Optional)'
+                  }
+                />
+              )}
               <Text style={styles.label}>Notes</Text>
               <TextInput value={notes} onChangeText={setNotes} placeholder="Optional note" style={styles.input} />
               <TouchableOpacity
@@ -336,8 +409,34 @@ export function PaymentsScreen() {
               </TouchableOpacity>
             </ScrollView>
           </View>
+          <UpiQrPopup
+            asModal={false}
+            visible={upiQrOpen && direction === 'IN'}
+            onClose={() => setUpiQrOpen(false)}
+            upiId={profileQuery.data?.upiId}
+            payeeName={profileQuery.data?.upiPayeeName}
+            tradeName={profileQuery.data?.tradeName}
+            amountPaise={rupeesToPaise(amountText || '0')}
+            referenceLabel="PAYMENT-IN"
+            note={notes || 'Payment Receipt'}
+            onConfirm={
+              rupeesToPaise(amountText || '0') > 0
+                ? () => {
+                    if (!selectedParty) {
+                      Alert.alert('Select Party', 'Pick a party first.');
+                      return;
+                    }
+                    setUpiQrOpen(false);
+                    createMutation.mutate();
+                  }
+                : undefined
+            }
+            confirmLabel="Done • Save Payment"
+            confirmBusy={createMutation.isPending}
+          />
         </View>
       </Modal>
+      <ProofPhotoModal photo={photoViewer} onClose={() => setPhotoViewer(null)} />
     </View>
   );
 }
@@ -433,4 +532,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   saveBtnText: { color: '#fff', fontWeight: '800', fontSize: 14 },
+  showQrPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: theme.colors.primary,
+    backgroundColor: theme.colors.primarySoft,
+  },
+  showQrText: { fontSize: 11, fontWeight: '800', color: theme.colors.primary },
 });

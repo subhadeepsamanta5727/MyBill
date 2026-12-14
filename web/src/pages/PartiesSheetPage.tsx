@@ -36,7 +36,7 @@ function getMonthStartLocalDate(): string {
 export function PartiesSheetPage() {
   const qc = useQueryClient();
   const [search, setSearch] = useState('');
-  const [typeFilter, setTypeFilter] = useState('');
+  const [typeFilter, setTypeFilter] = useState('CUSTOMER');
   const [toast, setToast] = useState('');
   const [showAdd, setShowAdd] = useState(false);
   const [ledgerParty, setLedgerParty] = useState<PartyRecord | null>(null);
@@ -626,6 +626,21 @@ export function PartiesSheetPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-neutral-200">
+                {ledgerData?.summary && !isLedgerFetching && (
+                  <tr className="bg-amber-50/60 font-semibold text-neutral-800">
+                    <td className="px-3 py-2 text-neutral-600">
+                      {ledgerFrom ? ledgerFrom : 'Start'}
+                    </td>
+                    <td className="px-3 py-2 font-bold text-neutral-800">OPENING B/F</td>
+                    <td className="px-3 py-2 font-mono text-neutral-500">—</td>
+                    <td className="px-3 py-2 text-right tabular-nums text-neutral-400">—</td>
+                    <td className="px-3 py-2 text-right tabular-nums text-neutral-400">—</td>
+                    <td className="px-3 py-2 text-right font-extrabold tabular-nums text-neutral-900">
+                      {formatINR(ledgerData.summary.openingBalancePaise, true)}
+                    </td>
+                    <td className="px-3 py-2 text-neutral-600">Opening Balance</td>
+                  </tr>
+                )}
                 {(ledgerData?.ledger ?? []).map((row) => (
                   <tr key={row._id}>
                     <td className="px-3 py-2 text-neutral-600">
@@ -647,7 +662,7 @@ export function PartiesSheetPage() {
                 ))}
                 {(ledgerData?.ledger ?? []).length === 0 && !isLedgerFetching && (
                   <tr>
-                    <td colSpan={7} className="py-8 text-center text-neutral-500">
+                    <td colSpan={7} className="py-6 text-center text-neutral-500">
                       {ledgerFrom || ledgerTo
                         ? 'No ledger movements in selected date range.'
                         : 'No ledger movements yet.'}
@@ -655,6 +670,31 @@ export function PartiesSheetPage() {
                   </tr>
                 )}
               </tbody>
+              {ledgerData?.summary && !isLedgerFetching && (
+                <tfoot className="sticky bottom-0 border-t-2 border-red-200 bg-red-50 text-xs font-extrabold">
+                  <tr>
+                    <td colSpan={3} className="px-3 py-2.5 text-red-800">
+                      Closing Balance / Period Totals ({(ledgerData.ledger ?? []).length} entries)
+                    </td>
+                    <td className="px-3 py-2.5 text-right tabular-nums text-red-700">
+                      {formatINR(ledgerData.summary.totalDebitPaise)}
+                    </td>
+                    <td className="px-3 py-2.5 text-right tabular-nums text-emerald-700">
+                      {formatINR(ledgerData.summary.totalCreditPaise)}
+                    </td>
+                    <td className="px-3 py-2.5 text-right tabular-nums text-red-700">
+                      {formatINR(ledgerData.summary.closingBalancePaise, true)}
+                    </td>
+                    <td className="px-3 py-2.5 text-[11px] font-semibold text-neutral-600">
+                      {ledgerData.summary.closingBalancePaise > 0
+                        ? 'Receivable'
+                        : ledgerData.summary.closingBalancePaise < 0
+                          ? 'Payable'
+                          : 'Settled'}
+                    </td>
+                  </tr>
+                </tfoot>
+              )}
             </table>
           </div>
         </div>

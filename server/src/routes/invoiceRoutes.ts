@@ -46,6 +46,7 @@ invoiceRouter.get('/', requireAuth, async (req, res, next) => {
         { invoiceNumber: rx },
         { challanNumber: rx },
         { 'customerSnapshot.name': rx },
+        { 'lines.serialNumber': rx },
       ];
     }
     if (fromDate || toDate) {

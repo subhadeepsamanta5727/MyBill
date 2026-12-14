@@ -239,7 +239,7 @@ export function downloadInvoicePdf(
       ];
     }
 
-    const itemDesc = `${line.itemName}${line.hsnCode ? `\nHSN: ${line.hsnCode}` : ''}`;
+    const itemDesc = `${line.itemName}${line.serialNumber ? `\nS/N: ${line.serialNumber}` : ''}${line.hsnCode ? `\nHSN: ${line.hsnCode}` : ''}`;
     const qtyText = `${line.enteredQty} ${line.unitLabel}`;
     const rateText = formatPdfInr(line.unitPricePaise);
     const discText = line.discountAppliedPaise > 0 ? `-${formatPdfInr(line.discountAppliedPaise)}` : '-';

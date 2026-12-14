@@ -176,21 +176,106 @@ export async function getDayBookReport(from?: string, to?: string, tzOffsetMinut
   return { entries, totals };
 }
 
+export async function buildPartyLedgerReport(
+  partyId: string,
+  opts: {
+    fromStr?: string;
+    toStr?: string;
+    fromDate?: Date;
+    toDate?: Date;
+    limitCount?: number;
+  } = {}
+) {
+  const party = await Party.findById(partyId).lean();
+  if (!party) return null;
+
+  const { fromStr, toStr, fromDate, toDate, limitCount = 5000 } = opts;
+  const query: Record<string, unknown> = { partyId: party._id };
+  if (fromDate || toDate) {
+    const range: Record<string, Date> = {};
+    if (fromDate) range.$gte = fromDate;
+    if (toDate) range.$lte = toDate;
+    query.createdAt = range;
+  }
+
+  const [rawLedgerDesc, priorAtFrom] = await Promise.all([
+    PartyLedger.find(query).sort({ createdAt: -1, _id: -1 }).limit(limitCount).lean(),
+    fromDate
+      ? PartyLedger.findOne({ partyId: party._id, createdAt: { $lt: fromDate } })
+          .sort({ createdAt: -1, _id: -1 })
+          .lean()
+      : Promise.resolve(null),
+  ]);
+
+  // Chronological order (oldest to newest)
+  let ledger = [...rawLedgerDesc].reverse();
+  let openingBalancePaise = priorAtFrom ? priorAtFrom.balanceAfterPaise : 0;
+
+  if (!priorAtFrom) {
+    // If truncated by limitCount on unfiltered fetch, resolve balance just before oldest shown row
+    if (!fromDate && rawLedgerDesc.length === limitCount && ledger.length > 0) {
+      const oldest = ledger[0];
+      const priorBeforeOldest = await PartyLedger.findOne({
+        partyId: party._id,
+        $or: [
+          { createdAt: { $lt: oldest.createdAt } },
+          { createdAt: oldest.createdAt, _id: { $lt: oldest._id } },
+        ],
+      })
+        .sort({ createdAt: -1, _id: -1 })
+        .lean();
+      if (priorBeforeOldest) {
+        openingBalancePaise = priorBeforeOldest.balanceAfterPaise;
+      } else if (oldest.refType === 'OPENING') {
+        openingBalancePaise = oldest.balanceAfterPaise;
+        ledger = ledger.slice(1);
+      }
+    } else if (ledger.length > 0 && ledger[0].refType === 'OPENING') {
+      // Initial opening balance entry becomes the Opening B/F row rather than a period debit/credit
+      openingBalancePaise = ledger[0].balanceAfterPaise;
+      ledger = ledger.slice(1);
+    } else if (ledger.length === 0 && !fromDate && !toDate) {
+      openingBalancePaise = party.openingBalancePaise ?? 0;
+    }
+  }
+
+  const totalDebitPaise = ledger.reduce((sum, row) => sum + row.debitPaise, 0);
+  const totalCreditPaise = ledger.reduce((sum, row) => sum + row.creditPaise, 0);
+  const closingBalancePaise =
+    ledger.length > 0
+      ? ledger[ledger.length - 1].balanceAfterPaise
+      : fromDate || toDate
+        ? openingBalancePaise
+        : party.currentBalancePaise;
+
+  return {
+    party,
+    entries: ledger,
+    summary: {
+      openingBalancePaise,
+      totalDebitPaise,
+      totalCreditPaise,
+      closingBalancePaise,
+      from: fromStr ?? null,
+      to: toStr ?? null,
+    },
+  };
+}
+
 export async function getPartyStatementReport(
   partyId: string,
   from?: string,
   to?: string,
   tzOffsetMinutes?: number
 ) {
-  const party = await Party.findById(partyId).lean();
-  if (!party) return null;
-
-  const query: Record<string, unknown> = { partyId: new Types.ObjectId(partyId) };
-  const dateFilter = buildDateFilter(from, to, tzOffsetMinutes);
-  if (dateFilter) query.createdAt = dateFilter;
-
-  const entries = await PartyLedger.find(query).sort({ createdAt: 1 }).lean();
-  return { party, entries };
+  const fromDate = parseLocalDateBoundary(from, false, tzOffsetMinutes);
+  const toDate = parseLocalDateBoundary(to, true, tzOffsetMinutes);
+  return buildPartyLedgerReport(partyId, {
+    fromStr: from,
+    toStr: to,
+    fromDate,
+    toDate,
+  });
 }
 
 export async function getStockSummaryReport() {

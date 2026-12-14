@@ -13,13 +13,16 @@ import {
   View,
 } from 'react-native';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { History, Pencil, Plus, Tag, Trash2, X } from 'lucide-react-native';
+import { Check, History, Pencil, Percent, Plus, Tag, Trash2, X } from 'lucide-react-native';
 import { apiFetch, queryClient } from '../api/client';
 import { PaginatorBar } from '../components/PaginatorBar';
 import {
   BASE_UNITS,
   GST_RATES,
   SECONDARY_UNITS,
+  calcDiscountPercentFromMrpAndPrice,
+  calcPriceFromMrpAndDiscount,
+  clampDiscountPercent,
   formatINR,
   paiseToRupeesInput,
   rupeesToPaise,
@@ -49,9 +52,17 @@ export function ItemsScreen() {
   const [conversionFactor, setConversionFactor] = useState('1');
   const [salePrice, setSalePrice] = useState('');
   const [purchasePrice, setPurchasePrice] = useState('');
+  const [saleDiscountPct, setSaleDiscountPct] = useState('0');
+  const [purchaseDiscountPct, setPurchaseDiscountPct] = useState('0');
   const [mrp, setMrp] = useState('');
   const [stock, setStock] = useState('0');
   const [lowThreshold, setLowThreshold] = useState('5');
+
+  // Bulk Discount Selection & Update state (parity with Web Excel drag-fill / column bulk update)
+  const [bulkMode, setBulkMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkField, setBulkField] = useState<'saleDiscountPercent' | 'purchaseDiscountPercent'>('saleDiscountPercent');
+  const [bulkPctText, setBulkPctText] = useState('');
 
   // Category modal
   const [catModalOpen, setCatModalOpen] = useState(false);
@@ -90,6 +101,8 @@ export function ItemsScreen() {
     setConversionFactor('1');
     setSalePrice('');
     setPurchasePrice('');
+    setSaleDiscountPct('0');
+    setPurchaseDiscountPct('0');
     setMrp('');
     setStock('0');
     setLowThreshold('5');
@@ -110,10 +123,86 @@ export function ItemsScreen() {
     setConversionFactor(String(it.conversionFactor || 1));
     setSalePrice(paiseToRupeesInput(it.salePricePaise));
     setPurchasePrice(paiseToRupeesInput(it.purchasePricePaise));
+    const initSaleDisc =
+      it.saleDiscountPercent > 0
+        ? it.saleDiscountPercent
+        : it.mrpPaise > 0
+          ? calcDiscountPercentFromMrpAndPrice(it.mrpPaise, it.salePricePaise)
+          : 0;
+    const initPurDisc =
+      it.purchaseDiscountPercent > 0
+        ? it.purchaseDiscountPercent
+        : it.mrpPaise > 0
+          ? calcDiscountPercentFromMrpAndPrice(it.mrpPaise, it.purchasePricePaise)
+          : 0;
+    setSaleDiscountPct(String(initSaleDisc));
+    setPurchaseDiscountPct(String(initPurDisc));
     setMrp(it.mrpPaise ? paiseToRupeesInput(it.mrpPaise) : '');
     setStock(String(it.currentStockBase));
     setLowThreshold(String(it.lowStockThresholdBase));
     setItemModalOpen(true);
+  }
+
+  function handleMrpChange(rawMrp: string) {
+    setMrp(rawMrp);
+    const nextMrpPaise = rupeesToPaise(rawMrp || '0');
+    if (nextMrpPaise <= 0) return;
+    const sPct = clampDiscountPercent(Number(saleDiscountPct) || 0);
+    if (sPct > 0) {
+      setSalePrice(paiseToRupeesInput(calcPriceFromMrpAndDiscount(nextMrpPaise, sPct)));
+    } else if (rupeesToPaise(salePrice || '0') > 0) {
+      setSaleDiscountPct(
+        String(calcDiscountPercentFromMrpAndPrice(nextMrpPaise, rupeesToPaise(salePrice || '0')))
+      );
+    }
+    const pPct = clampDiscountPercent(Number(purchaseDiscountPct) || 0);
+    if (pPct > 0) {
+      setPurchasePrice(paiseToRupeesInput(calcPriceFromMrpAndDiscount(nextMrpPaise, pPct)));
+    } else if (rupeesToPaise(purchasePrice || '0') > 0) {
+      setPurchaseDiscountPct(
+        String(
+          calcDiscountPercentFromMrpAndPrice(nextMrpPaise, rupeesToPaise(purchasePrice || '0'))
+        )
+      );
+    }
+  }
+
+  function handleSalePriceChange(rawSale: string) {
+    setSalePrice(rawSale);
+    const mrpPaise = rupeesToPaise(mrp || '0');
+    if (mrpPaise > 0) {
+      setSaleDiscountPct(
+        String(calcDiscountPercentFromMrpAndPrice(mrpPaise, rupeesToPaise(rawSale || '0')))
+      );
+    }
+  }
+
+  function handlePurchasePriceChange(rawPur: string) {
+    setPurchasePrice(rawPur);
+    const mrpPaise = rupeesToPaise(mrp || '0');
+    if (mrpPaise > 0) {
+      setPurchaseDiscountPct(
+        String(calcDiscountPercentFromMrpAndPrice(mrpPaise, rupeesToPaise(rawPur || '0')))
+      );
+    }
+  }
+
+  function handleSaleDiscountChange(rawPct: string) {
+    setSaleDiscountPct(rawPct);
+    const mrpPaise = rupeesToPaise(mrp || '0');
+    if (mrpPaise > 0) {
+      const pct = clampDiscountPercent(Number(rawPct) || 0);
+      setSalePrice(paiseToRupeesInput(calcPriceFromMrpAndDiscount(mrpPaise, pct)));
+    }
+  }
+
+  function handlePurchaseDiscountChange(rawPct: string) {
+    setPurchaseDiscountPct(rawPct);
+    const mrpPaise = rupeesToPaise(mrp || '0');
+    if (mrpPaise > 0) {
+      const pct = clampDiscountPercent(Number(rawPct) || 0);
+      setPurchasePrice(paiseToRupeesInput(calcPriceFromMrpAndDiscount(mrpPaise, pct)));
+    }
   }
 
   const createCatMutation = useMutation({
@@ -156,6 +245,8 @@ export function ItemsScreen() {
         conversionFactor: Math.max(1, Number(conversionFactor) || 1),
         salePricePaise: rupeesToPaise(salePrice || '0'),
         purchasePricePaise: rupeesToPaise(purchasePrice || '0'),
+        saleDiscountPercent: clampDiscountPercent(Number(saleDiscountPct) || 0),
+        purchaseDiscountPercent: clampDiscountPercent(Number(purchaseDiscountPct) || 0),
         mrpPaise: rupeesToPaise(mrp || '0'),
         currentStockBase: Number(stock) || 0,
         lowStockThresholdBase: Math.max(0, Number(lowThreshold) || 0),
@@ -200,6 +291,62 @@ export function ItemsScreen() {
     },
   });
 
+  const bulkPatchMutation = useMutation({
+    mutationFn: async () => {
+      const parsed = Number(bulkPctText);
+      if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100) {
+        throw new Error('Enter a valid discount percentage between 0 and 100');
+      }
+      const pct = clampDiscountPercent(parsed);
+      const selectedRows = (itemsQuery.data ?? []).filter((it) => selectedIds.includes(it._id));
+      if (selectedRows.length === 0) {
+        throw new Error('Select at least one item first');
+      }
+      const updates = selectedRows.map((row) => {
+        if (bulkField === 'saleDiscountPercent') {
+          return {
+            id: row._id,
+            patch:
+              row.mrpPaise > 0
+                ? {
+                    saleDiscountPercent: pct,
+                    salePricePaise: calcPriceFromMrpAndDiscount(row.mrpPaise, pct),
+                  }
+                : { saleDiscountPercent: pct },
+          };
+        }
+        return {
+          id: row._id,
+          patch:
+            row.mrpPaise > 0
+              ? {
+                  purchaseDiscountPercent: pct,
+                  purchasePricePaise: calcPriceFromMrpAndDiscount(row.mrpPaise, pct),
+                }
+              : { purchaseDiscountPercent: pct },
+        };
+      });
+      return apiFetch<{ updated: number }>('/api/items/bulk-fields', {
+        method: 'PATCH',
+        body: JSON.stringify({ updates }),
+      });
+    },
+    onSuccess: (res) => {
+      Alert.alert(
+        'Bulk Discount Applied',
+        `Updated ${res.updated} item(s). Prices recalculated automatically for items with MRP.`
+      );
+      setBulkMode(false);
+      setSelectedIds([]);
+      setBulkPctText('');
+      void queryClient.invalidateQueries({ queryKey: ['items-all'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    },
+    onError: (err) => {
+      Alert.alert('Bulk Update Error', err instanceof Error ? err.message : 'Unable to update');
+    },
+  });
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return (itemsQuery.data ?? []).filter((it) => {
@@ -232,13 +379,104 @@ export function ItemsScreen() {
           />
           <TouchableOpacity onPress={() => setCatModalOpen(true)} style={styles.outlineBtn}>
             <Tag size={14} color={theme.colors.primary} />
-            <Text style={styles.outlineText}>Category</Text>
+            <Text style={styles.outlineText}>Cat</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => {
+              setBulkMode((v) => !v);
+              setSelectedIds([]);
+            }}
+            style={[styles.outlineBtn, bulkMode && styles.bulkBtnActive]}
+          >
+            <Percent size={14} color={bulkMode ? '#fff' : theme.colors.primary} />
+            <Text style={[styles.outlineText, bulkMode && { color: '#fff' }]}>Bulk</Text>
           </TouchableOpacity>
           <TouchableOpacity onPress={openAddItem} style={styles.primaryBtn}>
             <Plus size={14} color="#fff" />
-            <Text style={styles.primaryText}>Add Item</Text>
+            <Text style={styles.primaryText}>Add</Text>
           </TouchableOpacity>
         </View>
+
+        {bulkMode && (
+          <View style={styles.bulkBar}>
+            <View style={styles.rowBetween}>
+              <Text style={styles.bulkTitle}>
+                Bulk Discount ({selectedIds.length}/{filtered.length} selected)
+              </Text>
+              <View style={styles.rowGap}>
+                <TouchableOpacity
+                  onPress={() => {
+                    const filteredIds = filtered.map((r) => r._id);
+                    const allSelected =
+                      filteredIds.length > 0 &&
+                      filteredIds.every((id) => selectedIds.includes(id));
+                    setSelectedIds(allSelected ? [] : filteredIds);
+                  }}
+                  style={styles.bulkMiniBtn}
+                >
+                  <Text style={styles.bulkMiniText}>
+                    {filtered.length > 0 && filtered.every((r) => selectedIds.includes(r._id))
+                      ? 'Clear All'
+                      : `Select All (${filtered.length})`}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+            <View style={[styles.rowGap, { marginTop: 8, flexWrap: 'wrap' }]}>
+              <TouchableOpacity
+                onPress={() => setBulkField('saleDiscountPercent')}
+                style={[
+                  styles.chip,
+                  bulkField === 'saleDiscountPercent' && styles.chipActive,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.chipText,
+                    bulkField === 'saleDiscountPercent' && { color: '#fff' },
+                  ]}
+                >
+                  Sale Disc %
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => setBulkField('purchaseDiscountPercent')}
+                style={[
+                  styles.chip,
+                  bulkField === 'purchaseDiscountPercent' && styles.chipActive,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.chipText,
+                    bulkField === 'purchaseDiscountPercent' && { color: '#fff' },
+                  ]}
+                >
+                  Pur Disc %
+                </Text>
+              </TouchableOpacity>
+              <TextInput
+                value={bulkPctText}
+                onChangeText={setBulkPctText}
+                keyboardType="decimal-pad"
+                placeholder="Disc %"
+                style={[styles.input, { width: 76, paddingVertical: 5, backgroundColor: '#fff' }]}
+              />
+              <TouchableOpacity
+                onPress={() => bulkPatchMutation.mutate()}
+                disabled={bulkPatchMutation.isPending || selectedIds.length === 0}
+                style={[
+                  styles.primaryBtn,
+                  (bulkPatchMutation.isPending || selectedIds.length === 0) && { opacity: 0.5 },
+                ]}
+              >
+                <Text style={styles.primaryText}>
+                  {bulkPatchMutation.isPending ? 'Applying...' : 'Apply'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
 
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 8 }} contentContainerStyle={{ gap: 6 }}>
           <TouchableOpacity
@@ -282,39 +520,76 @@ export function ItemsScreen() {
         {itemsQuery.isLoading ? (
           <ActivityIndicator style={{ marginTop: 30 }} color={theme.colors.primary} />
         ) : (
-          paged.map((it) => (
-            <View key={it._id} style={styles.card}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.itemName}>{it.name}</Text>
-                <Text style={styles.sub}>
-                  SKU: {it.sku}
-                  {it.category ? ` • ${it.category}` : ''} • GST {it.gstRate}%
-                </Text>
-                <Text style={styles.prices}>
-                  Sale {formatINR(it.salePricePaise)} | Pur {formatINR(it.purchasePricePaise)}
-                  {it.mrpPaise > 0 ? ` | MRP ${formatINR(it.mrpPaise)}` : ''}
-                </Text>
-              </View>
-              <View style={{ alignItems: 'flex-end', gap: 6 }}>
-                <Text
-                  style={[
-                    styles.stockBadge,
-                    it.currentStockBase <= it.lowStockThresholdBase && styles.stockLow,
-                  ]}
-                >
-                  {it.currentStockBase} {it.baseUnit}
-                </Text>
-                <View style={styles.rowGap}>
-                  <TouchableOpacity onPress={() => openEditItem(it)} style={styles.iconActionBtn}>
-                    <Pencil size={13} color={theme.colors.primary} />
-                  </TouchableOpacity>
-                  <TouchableOpacity onPress={() => setLedgerItem(it)} style={styles.iconActionBtn}>
-                    <History size={13} color={theme.colors.text} />
-                  </TouchableOpacity>
+          paged.map((it) => {
+            const isSelected = selectedIds.includes(it._id);
+            const effSaleDisc =
+              it.saleDiscountPercent > 0
+                ? it.saleDiscountPercent
+                : it.mrpPaise > 0
+                  ? calcDiscountPercentFromMrpAndPrice(it.mrpPaise, it.salePricePaise)
+                  : 0;
+            const effPurDisc =
+              it.purchaseDiscountPercent > 0
+                ? it.purchaseDiscountPercent
+                : it.mrpPaise > 0
+                  ? calcDiscountPercentFromMrpAndPrice(it.mrpPaise, it.purchasePricePaise)
+                  : 0;
+            return (
+              <TouchableOpacity
+                key={it._id}
+                activeOpacity={bulkMode ? 0.75 : 1}
+                onPress={() => {
+                  if (!bulkMode) return;
+                  setSelectedIds((prev) =>
+                    prev.includes(it._id) ? prev.filter((id) => id !== it._id) : [...prev, it._id]
+                  );
+                }}
+                style={[styles.card, bulkMode && isSelected && styles.cardSelected]}
+              >
+                {bulkMode && (
+                  <View style={[styles.bulkCheckBox, isSelected && styles.bulkCheckBoxActive]}>
+                    {isSelected && <Check size={12} color="#fff" strokeWidth={3} />}
+                  </View>
+                )}
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.itemName}>{it.name}</Text>
+                  <Text style={styles.sub}>
+                    SKU: {it.sku}
+                    {it.category ? ` • ${it.category}` : ''} • GST {it.gstRate}%
+                  </Text>
+                  <Text style={styles.prices}>
+                    Sale {formatINR(it.salePricePaise)} | Pur {formatINR(it.purchasePricePaise)}
+                    {it.mrpPaise > 0 ? ` | MRP ${formatINR(it.mrpPaise)}` : ''}
+                  </Text>
+                  {(effSaleDisc > 0 || effPurDisc > 0) && (
+                    <Text style={styles.discMeta}>
+                      {effSaleDisc > 0 ? `Sell Disc ${effSaleDisc}%` : ''}
+                      {effSaleDisc > 0 && effPurDisc > 0 ? ' • ' : ''}
+                      {effPurDisc > 0 ? `Pur Disc ${effPurDisc}%` : ''}
+                    </Text>
+                  )}
                 </View>
-              </View>
-            </View>
-          ))
+                <View style={{ alignItems: 'flex-end', gap: 6 }}>
+                  <Text
+                    style={[
+                      styles.stockBadge,
+                      it.currentStockBase <= it.lowStockThresholdBase && styles.stockLow,
+                    ]}
+                  >
+                    {it.currentStockBase} {it.baseUnit}
+                  </Text>
+                  <View style={styles.rowGap}>
+                    <TouchableOpacity onPress={() => openEditItem(it)} style={styles.iconActionBtn}>
+                      <Pencil size={13} color={theme.colors.primary} />
+                    </TouchableOpacity>
+                    <TouchableOpacity onPress={() => setLedgerItem(it)} style={styles.iconActionBtn}>
+                      <History size={13} color={theme.colors.text} />
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              </TouchableOpacity>
+            );
+          })
         )}
         <PaginatorBar page={page} totalItems={filtered.length} pageSize={pageSize} onPageChange={setPage} />
       </ScrollView>
@@ -410,18 +685,29 @@ export function ItemsScreen() {
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.label}>MRP (₹)</Text>
-                  <TextInput value={mrp} onChangeText={setMrp} keyboardType="decimal-pad" placeholder="0.00" style={styles.input} />
+                  <TextInput value={mrp} onChangeText={handleMrpChange} keyboardType="decimal-pad" placeholder="0.00" style={styles.input} />
+                </View>
+              </View>
+
+              <View style={styles.rowGap}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.label}>Sale Disc (%)</Text>
+                  <TextInput value={saleDiscountPct} onChangeText={handleSaleDiscountChange} keyboardType="decimal-pad" placeholder="0" style={styles.input} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.label}>Purchase Disc (%)</Text>
+                  <TextInput value={purchaseDiscountPct} onChangeText={handlePurchaseDiscountChange} keyboardType="decimal-pad" placeholder="0" style={styles.input} />
                 </View>
               </View>
 
               <View style={styles.rowGap}>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.label}>Sale Price (₹) *</Text>
-                  <TextInput value={salePrice} onChangeText={setSalePrice} keyboardType="decimal-pad" placeholder="0.00" style={styles.input} />
+                  <TextInput value={salePrice} onChangeText={handleSalePriceChange} keyboardType="decimal-pad" placeholder="0.00" style={styles.input} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.label}>Purchase Price (₹)</Text>
-                  <TextInput value={purchasePrice} onChangeText={setPurchasePrice} keyboardType="decimal-pad" placeholder="0.00" style={styles.input} />
+                  <TextInput value={purchasePrice} onChangeText={handlePurchasePriceChange} keyboardType="decimal-pad" placeholder="0.00" style={styles.input} />
                 </View>
               </View>
 
@@ -696,4 +982,42 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   saveBtnText: { color: '#fff', fontWeight: '800', fontSize: 14 },
+  bulkBtnActive: { backgroundColor: theme.colors.primary, borderColor: theme.colors.primary },
+  bulkBar: {
+    marginTop: 8,
+    padding: 10,
+    borderRadius: 10,
+    backgroundColor: theme.colors.primarySoft,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+  },
+  bulkTitle: { fontSize: 12, fontWeight: '800', color: theme.colors.primaryDark },
+  bulkMiniBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    backgroundColor: '#fff',
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+  },
+  bulkMiniText: { fontSize: 11, fontWeight: '800', color: theme.colors.primary },
+  cardSelected: {
+    borderColor: theme.colors.primary,
+    backgroundColor: '#fff5f5',
+  },
+  bulkCheckBox: {
+    width: 20,
+    height: 20,
+    borderRadius: 5,
+    borderWidth: 1.5,
+    borderColor: theme.colors.primary,
+    marginRight: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#fff',
+  },
+  bulkCheckBoxActive: {
+    backgroundColor: theme.colors.primary,
+  },
+  discMeta: { fontSize: 11, fontWeight: '700', color: '#b45309', marginTop: 2 },
 });

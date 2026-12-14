@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, Plus, Receipt, Search, Trash2 } from 'lucide-react';
+import { Download, Image as ImageIcon, Plus, Receipt, Search, Trash2 } from 'lucide-react';
 import {
   EXPENSE_CATEGORIES,
   formatINR,
@@ -15,7 +15,14 @@ import {
   PaginationBar,
   type DatePreset,
 } from '../components/common/ListFilterPagination';
+import {
+  ProofImageField,
+  ProofImageViewerModal,
+  needsPaymentProof,
+  uploadProofImageIfPresent,
+} from '../components/common/ProofImageField';
 import { getCurrentLocalTime, getTodayLocalDate } from '../store/posStore';
+import type { CompressedBillImage } from '../utils/imageCompress';
 
 interface ExpenseRecord {
   _id: string;
@@ -26,8 +33,9 @@ interface ExpenseRecord {
   vendorName: string;
   amountPaise: number;
   gstPaise: number;
-  paymentMode: 'CASH' | 'UPI' | 'BANK_TRANSFER' | 'CARD' | 'CHEQUE';
+  paymentMode: 'CASH' | 'UPI' | 'BANK_TRANSFER' | 'CHEQUE';
   referenceNo: string;
+  proofImageUrl?: string;
   notes: string;
 }
 
@@ -39,6 +47,8 @@ export function ExpensesPage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [msg, setMsg] = useState('');
+  const [proofPhoto, setProofPhoto] = useState<CompressedBillImage | null>(null);
+  const [photoViewer, setPhotoViewer] = useState<{ url: string; title: string } | null>(null);
 
   useEffect(() => {
     setPage(1);
@@ -86,8 +96,11 @@ export function ExpensesPage() {
   }, [expenses]);
 
   const createMutation = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
       const dt = new Date(`${form.expenseDate || getTodayLocalDate()}T${form.expenseTime || getCurrentLocalTime()}:00`);
+      const proof = needsPaymentProof(form.paymentMode)
+        ? await uploadProofImageIfPresent(proofPhoto)
+        : { url: '', publicId: '' };
       return apiFetch<ExpenseRecord>('/api/expenses', {
         method: 'POST',
         body: JSON.stringify({
@@ -99,6 +112,8 @@ export function ExpensesPage() {
           gstPaise: rupeesToPaise(form.gstRupees || '0'),
           paymentMode: form.paymentMode,
           referenceNo: form.referenceNo,
+          proofImageUrl: proof.url,
+          proofImagePublicId: proof.publicId,
           notes: form.notes,
         }),
       });
@@ -107,6 +122,7 @@ export function ExpensesPage() {
       qc.invalidateQueries({ queryKey: ['expenses'] });
       qc.invalidateQueries({ queryKey: ['dashboard'] });
       qc.invalidateQueries({ queryKey: ['report-day-book'] });
+      setProofPhoto(null);
       setForm({
         expenseDate: getTodayLocalDate(),
         expenseTime: getCurrentLocalTime(),
@@ -328,7 +344,6 @@ export function ExpensesPage() {
                 <option value="UPI">UPI</option>
                 <option value="CASH">CASH</option>
                 <option value="BANK_TRANSFER">BANK TRANSFER</option>
-                <option value="CARD">CARD</option>
                 <option value="CHEQUE">CHEQUE</option>
               </select>
             </div>
@@ -352,6 +367,21 @@ export function ExpensesPage() {
               className="w-full rounded-lg border border-red-200 px-3 py-2 outline-none focus:border-red-600"
             />
           </div>
+
+          {needsPaymentProof(form.paymentMode) && (
+            <ProofImageField
+              value={proofPhoto}
+              onChange={setProofPhoto}
+              label={
+                form.paymentMode === 'CHEQUE'
+                  ? 'Cheque Photo (Optional)'
+                  : 'Bank Transfer Proof (Optional)'
+              }
+              onError={(err) => {
+                if (err) setMsg(`Error: ${err}`);
+              }}
+            />
+          )}
 
           <button
             type="submit"
@@ -442,7 +472,24 @@ export function ExpensesPage() {
                           {exp.vendorName || '—'} {exp.referenceNo ? `• Ref: ${exp.referenceNo}` : ''}
                         </div>
                       </td>
-                      <td className="px-3 py-2.5 font-medium">{exp.paymentMode}</td>
+                      <td className="px-3 py-2.5 font-medium">
+                        <div>{exp.paymentMode}</div>
+                        {exp.proofImageUrl && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPhotoViewer({
+                                url: exp.proofImageUrl!,
+                                title: `${exp.expenseNumber} — Payment Proof`,
+                              })
+                            }
+                            className="mt-1 inline-flex items-center gap-1 rounded border border-red-200 bg-red-50 px-1.5 py-0.5 text-[10px] font-bold text-red-700 hover:bg-red-100"
+                          >
+                            <ImageIcon className="h-3 w-3" />
+                            Photo
+                          </button>
+                        )}
+                      </td>
                       <td className="px-3 py-2.5 text-right font-bold text-red-700 tabular-nums">
                         {formatINR(exp.amountPaise)}
                       </td>
@@ -472,6 +519,8 @@ export function ExpensesPage() {
           />
         </div>
       </div>
+
+      <ProofImageViewerModal photo={photoViewer} onClose={() => setPhotoViewer(null)} />
     </div>
   );
 }

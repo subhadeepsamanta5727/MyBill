@@ -1,11 +1,17 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { ClipboardList, PackagePlus, Zap } from 'lucide-react';
 import { BillingTerminal } from '../components/pos/BillingTerminal';
 import { InvoiceListTable } from '../components/pos/InvoiceListTable';
 import { QuickPurchasePanel } from '../components/pos/QuickPurchasePanel';
 
 export function PurchasesPage() {
-  const [view, setView] = useState<'NEW' | 'QUICK' | 'HISTORY'>('NEW');
+  const location = useLocation();
+  const [view, setView] = useState<'NEW' | 'QUICK' | 'HISTORY'>('HISTORY');
+
+  useEffect(() => {
+    setView('HISTORY');
+  }, [location.key]);
 
   return (
     <div className="space-y-4">
@@ -20,6 +26,16 @@ export function PurchasesPage() {
         </div>
 
         <div className="flex flex-wrap rounded-xl border border-red-200 bg-white p-1 shadow-sm">
+          <button
+            type="button"
+            onClick={() => setView('HISTORY')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
+              view === 'HISTORY' ? 'bg-red-600 text-white' : 'text-red-700 hover:bg-red-50'
+            }`}
+          >
+            <ClipboardList className="h-3.5 w-3.5" />
+            Purchase History
+          </button>
           <button
             type="button"
             onClick={() => setView('NEW')}
@@ -39,16 +55,6 @@ export function PurchasesPage() {
           >
             <Zap className="h-3.5 w-3.5" />
             Quick Purchase
-          </button>
-          <button
-            type="button"
-            onClick={() => setView('HISTORY')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
-              view === 'HISTORY' ? 'bg-red-600 text-white' : 'text-red-700 hover:bg-red-50'
-            }`}
-          >
-            <ClipboardList className="h-3.5 w-3.5" />
-            Purchase History
           </button>
         </div>
       </div>
