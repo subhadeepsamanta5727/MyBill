@@ -2,6 +2,9 @@ import express from 'express';
 import compression from 'compression';
 import cors from 'cors';
 import helmet from 'helmet';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { env } from './config/env.js';
 import { connectDB } from './db/connect.js';
 import { ensureSeeded } from './db/seed.js';
@@ -19,13 +22,16 @@ import { uploadRouter } from './routes/uploadRoutes.js';
 
 export function createApp() {
   const app = express();
-  app.use(helmet());
+  app.set('trust proxy', 1);
+  app.use(helmet({ contentSecurityPolicy: false }));
   app.use(compression({ threshold: 1024 }));
   const allowedOrigins = env.corsOrigin.split(',').map((s) => s.trim());
   app.use(
     cors({
       origin: (origin, cb) => {
-        if (!origin || allowedOrigins.includes(origin)) return cb(null, true);
+        if (!origin || allowedOrigins.includes('*') || allowedOrigins.includes(origin)) {
+          return cb(null, true);
+        }
         if (env.nodeEnv === 'development' && /^https?:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin)) {
           return cb(null, true);
         }
@@ -50,6 +56,29 @@ export function createApp() {
   app.use('/api/payments', paymentRouter);
   app.use('/api/reports', reportRouter);
   app.use('/api/uploads', uploadRouter);
+
+  const __filename = fileURLToPath(import.meta.url);
+  const __dirname = path.dirname(__filename);
+  const webDistDir = path.resolve(__dirname, '../../web/dist');
+  const webIndexFile = path.join(webDistDir, 'index.html');
+
+  if (env.nodeEnv === 'production' && fs.existsSync(webIndexFile)) {
+    app.use('/api', (_req, res) => {
+      res.status(404).json({ error: 'API endpoint not found' });
+    });
+    app.use(
+      '/assets',
+      express.static(path.join(webDistDir, 'assets'), {
+        maxAge: '1y',
+        immutable: true,
+      })
+    );
+    app.use(express.static(webDistDir));
+    app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
+      res.sendFile(webIndexFile);
+    });
+  }
 
   app.use(errorHandler);
   return app;

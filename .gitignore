@@ -4,6 +4,7 @@ dist-renderer
 release
 .env
 .env*.local
+atlas-credentials.env
 .expo
 *.tsbuildinfo
 *.log
