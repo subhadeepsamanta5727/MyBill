@@ -57,6 +57,7 @@ invoiceRouter.get('/', requireAuth, async (req, res, next) => {
     }
 
     const invoices = await Invoice.find(query)
+      .select({ 'sellerSnapshot.logoDataUrl': 0, 'sellerSnapshot.signatureDataUrl': 0 })
       .sort({ invoiceDate: -1, createdAt: -1 })
       .limit(2000)
       .lean();

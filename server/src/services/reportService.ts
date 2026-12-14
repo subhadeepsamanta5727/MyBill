@@ -29,6 +29,7 @@ export async function getDashboardSummary() {
     lowStockCount,
     recentInvoices,
     lowStockItems,
+    stockValuationAgg,
   ] = await Promise.all([
     Invoice.aggregate([
       { $match: { invoiceType: 'SALE', invoiceDate: { $gte: startOfToday } } },
@@ -44,33 +45,46 @@ export async function getDashboardSummary() {
       { $match: { expenseDate: { $gte: startOfToday } } },
       { $group: { _id: null, totalPaise: { $sum: '$amountPaise' } } },
     ]),
-      Party.aggregate([
-        { $match: { currentBalancePaise: { $gt: 0 } } },
-        { $group: { _id: null, totalPaise: { $sum: '$currentBalancePaise' } } },
-      ]),
-      Party.aggregate([
-        { $match: { currentBalancePaise: { $lt: 0 } } },
-        { $group: { _id: null, totalPaise: { $sum: '$currentBalancePaise' } } },
-      ]),
-      Item.countDocuments({
-        isActive: true,
-        $expr: { $lte: ['$currentStockBase', '$lowStockThresholdBase'] },
-      }),
-      Invoice.find().sort({ invoiceDate: -1, createdAt: -1 }).limit(8).lean(),
-      Item.find({
-        isActive: true,
-        $expr: { $lte: ['$currentStockBase', '$lowStockThresholdBase'] },
-      })
-        .sort({ currentStockBase: 1 })
-        .limit(8)
-        .lean(),
-    ]);
+    Party.aggregate([
+      { $match: { currentBalancePaise: { $gt: 0 } } },
+      { $group: { _id: null, totalPaise: { $sum: '$currentBalancePaise' } } },
+    ]),
+    Party.aggregate([
+      { $match: { currentBalancePaise: { $lt: 0 } } },
+      { $group: { _id: null, totalPaise: { $sum: '$currentBalancePaise' } } },
+    ]),
+    Item.countDocuments({
+      isActive: true,
+      $expr: { $lte: ['$currentStockBase', '$lowStockThresholdBase'] },
+    }),
+    Invoice.find()
+      .select({ 'sellerSnapshot.logoDataUrl': 0, 'sellerSnapshot.signatureDataUrl': 0 })
+      .sort({ invoiceDate: -1, createdAt: -1 })
+      .limit(8)
+      .lean(),
+    Item.find({
+      isActive: true,
+      $expr: { $lte: ['$currentStockBase', '$lowStockThresholdBase'] },
+    })
+      .sort({ currentStockBase: 1 })
+      .limit(8)
+      .lean(),
+    Item.aggregate([
+      { $match: { isActive: true, currentStockBase: { $gt: 0 } } },
+      {
+        $group: {
+          _id: null,
+          totalPaise: {
+            $sum: {
+              $round: [{ $multiply: ['$currentStockBase', '$purchasePricePaise'] }, 0],
+            },
+          },
+        },
+      },
+    ]),
+  ]);
 
-  const allItems = await Item.find({ isActive: true }).lean();
-  const stockValuationPaise = allItems.reduce(
-    (sum, item) => sum + Math.round(Math.max(0, item.currentStockBase) * item.purchasePricePaise),
-    0
-  );
+  const stockValuationPaise = stockValuationAgg[0]?.totalPaise ?? 0;
 
   return {
     todaySalesPaise: todaySalesAgg[0]?.totalPaise ?? 0,

@@ -56,4 +56,8 @@ const paymentSchema = new Schema<IPayment>(
   { timestamps: true }
 );
 
+paymentSchema.index({ paymentDate: -1, createdAt: -1 });
+paymentSchema.index({ direction: 1, paymentDate: -1, createdAt: -1 });
+paymentSchema.index({ partyId: 1, paymentDate: -1, createdAt: -1 });
+
 export const Payment = mongoose.model<IPayment>('Payment', paymentSchema);

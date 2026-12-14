@@ -313,17 +313,40 @@ export function downloadInvoicePdf(
 
   const afterTableY =
     ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? y) + 6;
+  const halfW = (pageWidth - margin * 2 - 6) / 2;
+
+  // Measure left and right summary cards before drawing so extra charges or wrapped words never overflow
+  doc.setFontSize(8.5);
+  const wordsText = amountInWordsINR(invoice.grandTotalPaise);
+  const wordLines = doc.splitTextToSize(wordsText, halfW - 6) as string[];
+  const leftNeededHeight = 23 + 8 + Math.max(1, wordLines.length) * 4.2 + 3;
+
+  const extraChargeRows =
+    (invoice.extraCharges ?? []).length > 0
+      ? invoice.extraCharges!.length
+      : (invoice.otherChargesPaise ?? 0) > 0
+        ? 1
+        : 0;
+  const chargeRowCount =
+    ((invoice.billDiscountPaise ?? 0) > 0 ? 1 : 0) +
+    ((invoice.shippingPaise ?? 0) > 0 ? 1 : 0) +
+    extraChargeRows +
+    1; // Round-Off
+  const rightTopOffset = 6 + chargeRowCount * 5;
+  const gtOffset = Math.max(21, rightTopOffset + 2);
+  const rightNeededHeight = invoice.invoiceType !== 'ESTIMATE' ? gtOffset + 23 : gtOffset + 11;
+  const summaryCardHeight = Math.max(44, leftNeededHeight, rightNeededHeight);
+
   let blockY = afterTableY;
-  if (blockY > pageHeight - 72) {
+  if (blockY + summaryCardHeight > pageHeight - 14) {
     doc.addPage();
     blockY = margin;
   }
 
   // Left Tax Breakdown & Amount in Words
-  const halfW = (pageWidth - margin * 2 - 6) / 2;
   doc.setDrawColor(...tintBorder);
   doc.setFillColor(255, 255, 255);
-  doc.roundedRect(margin, blockY, halfW, 44, 2, 2, 'FD');
+  doc.roundedRect(margin, blockY, halfW, summaryCardHeight, 2, 2, 'FD');
 
   doc.setTextColor(64, 64, 64);
   doc.setFont('helvetica', 'normal');
@@ -373,14 +396,12 @@ export function downloadInvoicePdf(
   doc.text('GRAND TOTAL (IN WORDS)', margin + 3, leftY + 3);
   doc.setFontSize(8.5);
   doc.setTextColor(23, 23, 23);
-  doc.text(amountInWordsINR(invoice.grandTotalPaise), margin + 3, leftY + 8, {
-    maxWidth: halfW - 6,
-  });
+  doc.text(wordLines, margin + 3, leftY + 8);
 
   // Right Totals & Balance Card
   const rightBoxX = margin + halfW + 6;
   doc.setDrawColor(...tintBorder);
-  doc.roundedRect(rightBoxX, blockY, halfW, 44, 2, 2, 'FD');
+  doc.roundedRect(rightBoxX, blockY, halfW, summaryCardHeight, 2, 2, 'FD');
 
   let rightY = blockY + 6;
   doc.setFont('helvetica', 'normal');
@@ -422,7 +443,7 @@ export function downloadInvoicePdf(
   });
 
   // Grand total strip
-  const gtY = Math.max(blockY + 21, rightY + 3);
+  const gtY = Math.max(blockY + 21, rightY + 2);
   doc.setFillColor(...accentRgb);
   doc.rect(rightBoxX + 2, gtY, halfW - 4, 8, 'F');
   doc.setTextColor(255, 255, 255);
@@ -449,18 +470,22 @@ export function downloadInvoicePdf(
   }
 
   // Notes, UPI QR, & Signatures row
-  let sigY = blockY + 49;
-  if (sigY > pageHeight - 45) {
+  let sigY = blockY + summaryCardHeight + 5;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  const noteLines = invoice.notes
+    ? (doc.splitTextToSize(`Notes: ${invoice.notes}`, pageWidth - margin * 2 - 36) as string[])
+    : [];
+  const notesBlockHeight = noteLines.length > 0 ? Math.max(7, noteLines.length * 4 + 3) : 0;
+  if (sigY + notesBlockHeight + 28 > pageHeight - 12) {
     doc.addPage();
     sigY = margin;
   }
 
-  if (invoice.notes) {
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
+  if (noteLines.length > 0) {
     doc.setTextColor(64, 64, 64);
-    doc.text(`Notes: ${invoice.notes}`, margin, sigY, { maxWidth: pageWidth - margin * 2 - 36 });
-    sigY += 7;
+    doc.text(noteLines, margin, sigY);
+    sigY += notesBlockHeight;
   }
 
   // Signatures boxes + optional QR code

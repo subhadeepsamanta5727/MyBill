@@ -57,4 +57,7 @@ const expenseSchema = new Schema<IExpense>(
   { timestamps: true }
 );
 
+expenseSchema.index({ expenseDate: -1, createdAt: -1 });
+expenseSchema.index({ category: 1, expenseDate: -1, createdAt: -1 });
+
 export const Expense = mongoose.model<IExpense>('Expense', expenseSchema);

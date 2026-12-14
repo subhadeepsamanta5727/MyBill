@@ -201,4 +201,9 @@ const invoiceSchema = new Schema<IInvoice>(
   { timestamps: true }
 );
 
+invoiceSchema.index({ invoiceDate: -1, createdAt: -1 });
+invoiceSchema.index({ invoiceType: 1, invoiceDate: -1, createdAt: -1 });
+invoiceSchema.index({ partyId: 1, invoiceDate: -1, createdAt: -1 });
+invoiceSchema.index({ invoiceType: 1, paymentStatus: 1, invoiceDate: -1 });
+
 export const Invoice = mongoose.model<IInvoice>('Invoice', invoiceSchema);

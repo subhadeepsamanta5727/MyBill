@@ -30,4 +30,7 @@ const partySchema = new Schema<IParty>(
   { timestamps: true }
 );
 
+partySchema.index({ type: 1, name: 1 });
+partySchema.index({ currentBalancePaise: 1, name: 1 });
+
 export const Party = mongoose.model<IParty>('Party', partySchema);

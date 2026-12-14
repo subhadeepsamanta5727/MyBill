@@ -48,4 +48,7 @@ const itemSchema = new Schema<IItem>(
   { timestamps: true }
 );
 
+itemSchema.index({ isActive: 1, name: 1 });
+itemSchema.index({ isActive: 1, category: 1, name: 1 });
+
 export const Item = mongoose.model<IItem>('Item', itemSchema);
