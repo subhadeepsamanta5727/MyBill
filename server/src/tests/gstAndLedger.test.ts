@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { env } from '../config/env.js';
 import { connectDB } from '../db/connect.js';
-import { seedDemoData } from '../db/seed.js';
+import { ensureSeeded } from '../db/seed.js';
 import { Item } from '../models/Item.js';
 import { Party } from '../models/Party.js';
 import { PartyLedger } from '../models/PartyLedger.js';
@@ -27,7 +27,77 @@ describe('Transactional Invoice & Ledger Integration', () => {
     env.mongodbUri = 'mongodb://127.0.0.1:27017/mybill_test';
     await connectDB();
     await mongoose.connection.dropDatabase();
-    await seedDemoData();
+    await ensureSeeded();
+
+    await Item.create({
+      name: 'A4 Copier Paper 75GSM Ream',
+      sku: 'PAP-A4-75',
+      barcode: '890100100102',
+      hsnCode: '4802',
+      gstRate: 18,
+      taxInclusive: false,
+      baseUnit: 'PCS',
+      secondaryUnit: 'BOX',
+      conversionFactor: 5,
+      salePricePaise: 26500,
+      purchasePricePaise: 21000,
+      mrpPaise: 32000,
+      saleDiscountPercent: 17.19,
+      purchaseDiscountPercent: 34.38,
+      currentStockBase: 45,
+      lowStockThresholdBase: 10,
+    });
+
+    await Party.create({
+      name: 'Deccan Office Supplies LLP',
+      type: 'CUSTOMER',
+      phone: '9823012345',
+      email: 'accounts@deccanoffice.in',
+      address: '18 FC Road, Shivajinagar, Pune',
+      gstin: '27AABCD4455E1Z1',
+      stateCode: '27',
+      openingBalancePaise: 0,
+      currentBalancePaise: 0,
+    });
+
+    await Expense.insertMany([
+      {
+        expenseNumber: 'EXP-00001',
+        expenseDate: new Date(),
+        category: 'RENT',
+        title: 'Storefront Monthly Rent',
+        vendorName: 'MG Road Properties',
+        amountPaise: 1800000,
+        gstPaise: 0,
+        paymentMode: 'BANK_TRANSFER',
+        referenceNo: 'NEFT99881122',
+        notes: 'Test rent expense',
+      },
+      {
+        expenseNumber: 'EXP-00002',
+        expenseDate: new Date(),
+        category: 'ELECTRICITY',
+        title: 'Electricity Bill',
+        vendorName: 'MSEDCL',
+        amountPaise: 345000,
+        gstPaise: 0,
+        paymentMode: 'UPI',
+        referenceNo: 'UPI77665544',
+        notes: 'Test electricity expense',
+      },
+      {
+        expenseNumber: 'EXP-00003',
+        expenseDate: new Date(),
+        category: 'TRANSPORT',
+        title: 'Delivery Freight',
+        vendorName: 'Local Tempo',
+        amountPaise: 85000,
+        gstPaise: 0,
+        paymentMode: 'CASH',
+        referenceNo: '',
+        notes: 'Test transport expense',
+      },
+    ]);
   });
 
   after(async () => {
