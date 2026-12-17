@@ -15,15 +15,15 @@ export async function ensureSeeded(): Promise<void> {
   if (!existingProfile) {
     await BusinessProfile.create({
       key: 'DEFAULT',
-      legalName: 'Crimson Retail & Distributors Pvt Ltd',
-      tradeName: 'RedLine Mart',
-      gstin: '27AABCC1234D1Z5',
-      stateCode: '27', // Maharashtra
-      address: '42 MG Road, Camp, Pune, Maharashtra - 411001',
-      phone: '+91 98220 11223',
-      email: 'billing@redlinemart.in',
-      upiId: 'redlinemart@okicici',
-      upiPayeeName: 'RedLine Mart',
+      legalName: 'MyBill Business',
+      tradeName: 'MyBill Store',
+      gstin: '',
+      stateCode: '27',
+      address: '',
+      phone: '',
+      email: '',
+      upiId: 'store@upi',
+      upiPayeeName: 'MyBill Store',
       invoicePrefix: 'INV-',
       nextInvoiceSeq: 1,
       purchasePrefix: 'PUR-',
@@ -65,6 +65,25 @@ export async function ensureSeeded(): Promise<void> {
       },
     ]);
   }
+
+  const legacyItems = await Item.find({
+    $or: [
+      { saleDiscountPercent: { $exists: false } },
+      { purchaseDiscountPercent: { $exists: false } },
+    ],
+  });
+  for (const doc of legacyItems) {
+    doc.saleDiscountPercent = calcDiscountPercentFromMrpAndPrice(doc.mrpPaise, doc.salePricePaise);
+    doc.purchaseDiscountPercent = calcDiscountPercentFromMrpAndPrice(
+      doc.mrpPaise,
+      doc.purchasePricePaise
+    );
+    await doc.save();
+  }
+}
+
+export async function seedDemoData(): Promise<void> {
+  await ensureSeeded();
 
   const itemCount = await Item.countDocuments();
   if (itemCount === 0) {
@@ -207,21 +226,6 @@ export async function ensureSeeded(): Promise<void> {
         note: 'Initial seeded stock',
       }))
     );
-  } else {
-    const legacyItems = await Item.find({
-      $or: [
-        { saleDiscountPercent: { $exists: false } },
-        { purchaseDiscountPercent: { $exists: false } },
-      ],
-    });
-    for (const doc of legacyItems) {
-      doc.saleDiscountPercent = calcDiscountPercentFromMrpAndPrice(doc.mrpPaise, doc.salePricePaise);
-      doc.purchaseDiscountPercent = calcDiscountPercentFromMrpAndPrice(
-        doc.mrpPaise,
-        doc.purchasePricePaise
-      );
-      await doc.save();
-    }
   }
 
   const partyCount = await Party.countDocuments();
@@ -429,8 +433,9 @@ export async function ensureSeeded(): Promise<void> {
 }
 
 if (process.argv[1]?.endsWith('seed.ts') || process.argv[1]?.endsWith('seed.js')) {
+  const withDemo = process.argv.includes('--demo');
   connectDB()
-    .then(() => ensureSeeded())
+    .then(() => (withDemo ? seedDemoData() : ensureSeeded()))
     .then(() => {
       console.log('[Seed] Database seeded successfully.');
       process.exit(0);

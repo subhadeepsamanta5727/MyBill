@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { env } from '../config/env.js';
 import { connectDB } from '../db/connect.js';
-import { ensureSeeded } from '../db/seed.js';
+import { seedDemoData } from '../db/seed.js';
 import { Item } from '../models/Item.js';
 import { Party } from '../models/Party.js';
 import { PartyLedger } from '../models/PartyLedger.js';
@@ -27,7 +27,7 @@ describe('Transactional Invoice & Ledger Integration', () => {
     env.mongodbUri = 'mongodb://127.0.0.1:27017/mybill_test';
     await connectDB();
     await mongoose.connection.dropDatabase();
-    await ensureSeeded();
+    await seedDemoData();
   });
 
   after(async () => {
