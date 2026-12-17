@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -12,45 +12,27 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Server, Wifi } from 'lucide-react-native';
-import { apiFetch, testServerHealth } from '../api/client';
+import { apiFetch } from '../api/client';
 import { useAuthStore } from '../store/authStore';
 import { theme } from '../theme';
 import type { AuthUser } from '../types/api';
 
 export function LoginScreen() {
-  const { serverUrl, setServerUrl, setAuth } = useAuthStore();
-  const [urlInput, setUrlInput] = useState(serverUrl);
-  const [email, setEmail] = useState('admin@mybill.in');
-  const [password, setPassword] = useState('admin123');
+  const { setAuth } = useAuthStore();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
-  const [testing, setTesting] = useState(false);
-  const [healthStatus, setHealthStatus] = useState<{ ok: boolean; msg: string } | null>(null);
 
-  useEffect(() => {
-    setUrlInput(serverUrl);
-  }, [serverUrl]);
-
-  async function handleTestConnection() {
-    setTesting(true);
-    setHealthStatus(null);
-    await setServerUrl(urlInput);
-    const res = await testServerHealth(urlInput);
-    setHealthStatus({ ok: res.ok, msg: res.message });
-    setTesting(false);
-  }
-
-  async function handleLogin() {
-    if (!email.trim() || !password) {
+  async function signInWith(loginEmail: string, loginPassword: string) {
+    if (!loginEmail.trim() || !loginPassword) {
       Alert.alert('Missing Credentials', 'Please enter email and password.');
       return;
     }
     setLoading(true);
     try {
-      await setServerUrl(urlInput);
       const res = await apiFetch<{ token: string; user: AuthUser }>('/api/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ email: email.trim(), password }),
+        body: JSON.stringify({ email: loginEmail.trim(), password: loginPassword }),
       });
       await setAuth(res.token, res.user);
     } catch (err) {
@@ -58,6 +40,12 @@ export function LoginScreen() {
     } finally {
       setLoading(false);
     }
+  }
+
+  function handleQuickAdminLogin() {
+    setEmail('admin@mybill.in');
+    setPassword('admin123');
+    void signInWith('admin@mybill.in', 'admin123');
   }
 
   return (
@@ -76,62 +64,6 @@ export function LoginScreen() {
           </View>
 
           <View style={styles.card}>
-            <View style={styles.serverHead}>
-              <Server size={16} color={theme.colors.primary} />
-              <Text style={styles.cardSectionTitle}>API Server Connection</Text>
-            </View>
-            <TextInput
-              value={urlInput}
-              onChangeText={setUrlInput}
-              placeholder="https://mybill-m54k.onrender.com"
-              autoCapitalize="none"
-              autoCorrect={false}
-              keyboardType="url"
-              style={styles.input}
-            />
-            <View style={styles.presetRow}>
-              <TouchableOpacity
-                onPress={() => setUrlInput('https://mybill-m54k.onrender.com')}
-                style={styles.presetChip}
-              >
-                <Text style={styles.presetText}>Live Server</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={() => setUrlInput('http://192.168.29.163:4000')}
-                style={styles.presetChip}
-              >
-                <Text style={styles.presetText}>LAN PC</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={() => setUrlInput('http://10.0.2.2:4000')}
-                style={styles.presetChip}
-              >
-                <Text style={styles.presetText}>Android Emu</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={handleTestConnection}
-                disabled={testing}
-                style={[styles.presetChip, styles.testChip]}
-              >
-                <Wifi size={12} color={theme.colors.primary} />
-                <Text style={[styles.presetText, { color: theme.colors.primary }]}>
-                  {testing ? 'Testing...' : 'Test API'}
-                </Text>
-              </TouchableOpacity>
-            </View>
-            {healthStatus && (
-              <Text
-                style={[
-                  styles.healthMsg,
-                  { color: healthStatus.ok ? theme.colors.success : theme.colors.danger },
-                ]}
-              >
-                {healthStatus.msg}
-              </Text>
-            )}
-
-            <View style={styles.divider} />
-
             <Text style={styles.label}>Email</Text>
             <TextInput
               value={email}
@@ -152,7 +84,7 @@ export function LoginScreen() {
             />
 
             <TouchableOpacity
-              onPress={handleLogin}
+              onPress={() => void signInWith(email, password)}
               disabled={loading}
               style={[styles.loginBtn, loading && { opacity: 0.7 }]}
               activeOpacity={0.85}
@@ -160,30 +92,18 @@ export function LoginScreen() {
               {loading ? (
                 <ActivityIndicator color="#fff" />
               ) : (
-                <Text style={styles.loginBtnText}>Sign In to MyBill</Text>
+                <Text style={styles.loginBtnText}>Sign In</Text>
               )}
             </TouchableOpacity>
 
-            <View style={styles.demoRow}>
-              <TouchableOpacity
-                onPress={() => {
-                  setEmail('admin@mybill.in');
-                  setPassword('admin123');
-                }}
-                style={styles.demoBtn}
-              >
-                <Text style={styles.demoBtnText}>Fill Admin Demo</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={() => {
-                  setEmail('cashier@mybill.in');
-                  setPassword('admin123');
-                }}
-                style={styles.demoBtn}
-              >
-                <Text style={styles.demoBtnText}>Fill Cashier Demo</Text>
-              </TouchableOpacity>
-            </View>
+            <TouchableOpacity
+              onPress={handleQuickAdminLogin}
+              disabled={loading}
+              style={[styles.adminQuickBtn, loading && { opacity: 0.7 }]}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.adminQuickBtnText}>Quick Login as Admin</Text>
+            </TouchableOpacity>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -214,8 +134,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: theme.colors.border,
   },
-  serverHead: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8 },
-  cardSectionTitle: { fontSize: 13, fontWeight: '700', color: theme.colors.text },
   label: { fontSize: 12, fontWeight: '700', color: theme.colors.text, marginBottom: 4, marginTop: 10 },
   input: {
     borderWidth: 1,
@@ -227,39 +145,22 @@ const styles = StyleSheet.create({
     backgroundColor: '#fff',
     color: theme.colors.text,
   },
-  presetRow: { flexDirection: 'row', gap: 8, marginTop: 8, flexWrap: 'wrap' },
-  presetChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-    backgroundColor: '#f3f4f6',
-  },
-  testChip: {
-    backgroundColor: theme.colors.primarySoft,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-  },
-  presetText: { fontSize: 11, fontWeight: '700', color: theme.colors.text },
-  healthMsg: { fontSize: 12, fontWeight: '600', marginTop: 6 },
-  divider: { height: 1, backgroundColor: '#f3f4f6', marginVertical: 14 },
   loginBtn: {
-    marginTop: 16,
+    marginTop: 18,
     backgroundColor: theme.colors.primary,
     paddingVertical: 14,
     borderRadius: 12,
     alignItems: 'center',
   },
   loginBtnText: { color: '#fff', fontSize: 15, fontWeight: '800' },
-  demoRow: { flexDirection: 'row', gap: 10, marginTop: 12 },
-  demoBtn: {
-    flex: 1,
-    paddingVertical: 8,
-    borderRadius: 8,
+  adminQuickBtn: {
+    marginTop: 10,
+    paddingVertical: 12,
+    borderRadius: 12,
     backgroundColor: theme.colors.primarySoft,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
     alignItems: 'center',
   },
-  demoBtnText: { fontSize: 11, fontWeight: '700', color: theme.colors.primaryDark },
+  adminQuickBtnText: { fontSize: 14, fontWeight: '800', color: theme.colors.primaryDark },
 });

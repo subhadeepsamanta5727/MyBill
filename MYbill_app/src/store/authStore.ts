@@ -50,8 +50,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       const raw = await AsyncStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<PersistedSession>;
+        const migratedUrl =
+          parsed.serverUrl && !parsed.serverUrl.includes('192.168.29.163')
+            ? normalizeServerUrl(parsed.serverUrl)
+            : DEFAULT_API_URL;
         set({
-          serverUrl: parsed.serverUrl ? normalizeServerUrl(parsed.serverUrl) : DEFAULT_API_URL,
+          serverUrl: migratedUrl,
           token: parsed.token ?? null,
           user: parsed.user ?? null,
           hydrated: true,
