@@ -317,19 +317,22 @@ export function BillingTerminal({ section }: BillingTerminalProps) {
     const sign = invoiceType === 'CREDIT_NOTE' ? -1 : 1;
     const grossTaxablePaise = taxSummary.subTotalTaxablePaise;
     const billDiscPaise = taxSummary.billDiscountAppliedPaise;
-    const netRevenuePaise = Math.max(0, grossTaxablePaise - billDiscPaise);
-    const profitPaise = (grossTaxablePaise - billDiscPaise - totalCostPaise) * sign;
+    const revenueBasePaise = saleGstEnabled
+      ? Math.max(0, grossTaxablePaise - billDiscPaise)
+      : taxSummary.grandTotalPaise;
+    const profitPaise = (revenueBasePaise - totalCostPaise) * sign;
     const marginPercent =
-      netRevenuePaise > 0 ? Math.round((profitPaise / netRevenuePaise) * 10000) / 100 : 0;
+      revenueBasePaise > 0 ? Math.round((profitPaise / revenueBasePaise) * 10000) / 100 : 0;
 
     return {
-      netRevenuePaise,
+      grandTotalPaise: taxSummary.grandTotalPaise,
+      netRevenuePaise: revenueBasePaise,
       totalCostPaise,
       billDiscPaise,
       profitPaise,
       marginPercent,
     };
-  }, [section, invoiceType, lines, taxSummary]);
+  }, [section, invoiceType, lines, taxSummary, saleGstEnabled]);
 
   const saveMutation = useMutation({
     mutationFn: async () => {
@@ -1026,9 +1029,9 @@ export function BillingTerminal({ section }: BillingTerminalProps) {
                   </div>
                   <div className="mt-2 grid grid-cols-3 gap-2 tabular-nums">
                     <div>
-                      <div className="text-[10px] text-neutral-500">Taxable Net</div>
+                      <div className="text-[10px] text-neutral-500">Grand Total</div>
                       <div className="font-semibold text-neutral-800">
-                        {formatINR(billProfitSummary.netRevenuePaise)}
+                        {formatINR(billProfitSummary.grandTotalPaise)}
                       </div>
                     </div>
                     <div>
