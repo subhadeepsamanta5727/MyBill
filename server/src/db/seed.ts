@@ -277,105 +277,108 @@ export async function ensureSeeded(): Promise<void> {
   if (invoiceCount === 0) {
     const items = await Item.find().lean();
     const parties = await Party.find().lean();
-    const deccan = parties.find((p) => p.name.includes('Deccan'))!;
-    const blr = parties.find((p) => p.name.includes('Bengaluru'))!;
-    const supplier = parties.find((p) => p.name.includes('Sahyadri'))!;
+    const deccan = parties.find((p) => p.name.includes('Deccan'));
+    const blr = parties.find((p) => p.name.includes('Bengaluru'));
+    const supplier = parties.find((p) => p.name.includes('Sahyadri'));
 
-    const paper = items.find((i) => i.sku === 'PAP-A4-75')!;
-    const scanner = items.find((i) => i.sku === 'ELEC-SCAN2D')!;
-    const rice = items.find((i) => i.sku === 'RICE-001')!;
-    const roll = items.find((i) => i.sku === 'POS-ROLL80')!;
+    const paper = items.find((i) => i.sku === 'PAP-A4-75');
+    const scanner = items.find((i) => i.sku === 'ELEC-SCAN2D');
+    const rice = items.find((i) => i.sku === 'RICE-001');
+    const roll = items.find((i) => i.sku === 'POS-ROLL80');
 
-    // 1. Purchase Bill from supplier
-    await createInvoiceTransactional({
-      invoiceType: 'PURCHASE',
-      partyId: supplier._id.toString(),
-      placeOfSupplyStateCode: '27',
-      lines: [
-        {
-          itemId: paper._id.toString(),
-          unitUsed: 'SECONDARY',
-          enteredQty: 3, // 3 BOX = 15 PCS
-          unitPricePaise: 21000 * 5,
-          discountPaise: 0,
-        },
-      ],
-      paidPaise: 0,
-      paymentMode: 'CREDIT',
-      paymentRef: '',
-      enableRoundOff: true,
-      notes: 'Seeded purchase inward stock',
-    });
+    // Only seed sample invoices when the matching demo parties and items exist.
+    if (deccan && blr && supplier && paper && scanner && rice && roll) {
+      // 1. Purchase Bill from supplier
+      await createInvoiceTransactional({
+        invoiceType: 'PURCHASE',
+        partyId: supplier._id.toString(),
+        placeOfSupplyStateCode: '27',
+        lines: [
+          {
+            itemId: paper._id.toString(),
+            unitUsed: 'SECONDARY',
+            enteredQty: 3, // 3 BOX = 15 PCS
+            unitPricePaise: 21000 * 5,
+            discountPaise: 0,
+          },
+        ],
+        paidPaise: 0,
+        paymentMode: 'CREDIT',
+        paymentRef: '',
+        enableRoundOff: true,
+        notes: 'Seeded purchase inward stock',
+      });
 
-    // 2. Intra-state B2B Sale Invoice (partially paid via UPI)
-    await createInvoiceTransactional({
-      invoiceType: 'SALE',
-      partyId: deccan._id.toString(),
-      placeOfSupplyStateCode: '27',
-      lines: [
-        {
-          itemId: paper._id.toString(),
-          unitUsed: 'SECONDARY',
-          enteredQty: 2, // 2 BOX = 10 PCS
-          unitPricePaise: 26500 * 5,
-          discountPaise: 0,
-        },
-        {
-          itemId: roll._id.toString(),
-          unitUsed: 'SECONDARY',
-          enteredQty: 1, // 1 PACK = 10 PCS
-          unitPricePaise: 5500 * 10,
-          discountPaise: 0,
-        },
-      ],
-      paidPaise: 200000, // ₹2,000 paid via UPI
-      paymentMode: 'UPI',
-      paymentRef: 'UPI4192837465',
-      enableRoundOff: true,
-      notes: 'Monthly stationery supply',
-    });
+      // 2. Intra-state B2B Sale Invoice (partially paid via UPI)
+      await createInvoiceTransactional({
+        invoiceType: 'SALE',
+        partyId: deccan._id.toString(),
+        placeOfSupplyStateCode: '27',
+        lines: [
+          {
+            itemId: paper._id.toString(),
+            unitUsed: 'SECONDARY',
+            enteredQty: 2, // 2 BOX = 10 PCS
+            unitPricePaise: 26500 * 5,
+            discountPaise: 0,
+          },
+          {
+            itemId: roll._id.toString(),
+            unitUsed: 'SECONDARY',
+            enteredQty: 1, // 1 PACK = 10 PCS
+            unitPricePaise: 5500 * 10,
+            discountPaise: 0,
+          },
+        ],
+        paidPaise: 200000, // ₹2,000 paid via UPI
+        paymentMode: 'UPI',
+        paymentRef: 'UPI4192837465',
+        enableRoundOff: true,
+        notes: 'Monthly stationery supply',
+      });
 
-    // 3. Inter-state IGST Sale Invoice (Unpaid)
-    await createInvoiceTransactional({
-      invoiceType: 'SALE',
-      partyId: blr._id.toString(),
-      placeOfSupplyStateCode: '29',
-      lines: [
-        {
-          itemId: scanner._id.toString(),
-          unitUsed: 'BASE',
-          enteredQty: 2,
-          unitPricePaise: 249900,
-          discountPaise: 0,
-        },
-      ],
-      paidPaise: 0,
-      paymentMode: 'CREDIT',
-      paymentRef: '',
-      enableRoundOff: true,
-      notes: 'Inter-state dispatch via BlueDart',
-    });
+      // 3. Inter-state IGST Sale Invoice (Unpaid)
+      await createInvoiceTransactional({
+        invoiceType: 'SALE',
+        partyId: blr._id.toString(),
+        placeOfSupplyStateCode: '29',
+        lines: [
+          {
+            itemId: scanner._id.toString(),
+            unitUsed: 'BASE',
+            enteredQty: 2,
+            unitPricePaise: 249900,
+            discountPaise: 0,
+          },
+        ],
+        paidPaise: 0,
+        paymentMode: 'CREDIT',
+        paymentRef: '',
+        enableRoundOff: true,
+        notes: 'Inter-state dispatch via BlueDart',
+      });
 
-    // 4. Open Estimate ready to convert to invoice
-    await createInvoiceTransactional({
-      invoiceType: 'ESTIMATE',
-      partyId: deccan._id.toString(),
-      placeOfSupplyStateCode: '27',
-      lines: [
-        {
-          itemId: rice._id.toString(),
-          unitUsed: 'SECONDARY',
-          enteredQty: 2, // 2 BAG = 20 PCS
-          unitPricePaise: 14500 * 10,
-          discountPaise: 5000,
-        },
-      ],
-      paidPaise: 0,
-      paymentMode: 'CREDIT',
-      paymentRef: '',
-      enableRoundOff: true,
-      notes: 'Quotation for pantry restock',
-    });
+      // 4. Open Estimate ready to convert to invoice
+      await createInvoiceTransactional({
+        invoiceType: 'ESTIMATE',
+        partyId: deccan._id.toString(),
+        placeOfSupplyStateCode: '27',
+        lines: [
+          {
+            itemId: rice._id.toString(),
+            unitUsed: 'SECONDARY',
+            enteredQty: 2, // 2 BAG = 20 PCS
+            unitPricePaise: 14500 * 10,
+            discountPaise: 5000,
+          },
+        ],
+        paidPaise: 0,
+        paymentMode: 'CREDIT',
+        paymentRef: '',
+        enableRoundOff: true,
+        notes: 'Quotation for pantry restock',
+      });
+    }
   }
 
   const expenseCount = await Expense.countDocuments();

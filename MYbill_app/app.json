@@ -29,9 +29,6 @@
     },
     "plugins": [
       "expo-sharing",
-      "expo-build-properties"
-    ],
-    "plugins": [
       [
         "expo-build-properties",
         {
@@ -42,7 +39,11 @@
       ]
     ],
     "extra": {
-      "defaultApiUrl": "http://192.168.29.163:4000"
-    }
+      "defaultApiUrl": "https://mybill-m54k.onrender.com",
+      "eas": {
+        "projectId": "949fd4a9-d4bd-4abd-9c9e-5e6ff0cf4e50"
+      }
+    },
+    "owner": "subhadeep5727"
   }
 }

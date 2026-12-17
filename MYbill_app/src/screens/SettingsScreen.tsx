@@ -115,7 +115,7 @@ export function SettingsScreen() {
       <View style={styles.card}>
         <Text style={styles.title}>API Server URL</Text>
         <Text style={styles.sub}>
-          Wi-Fi LAN IP (e.g. http://192.168.29.163:4000) or Android Emulator (http://10.0.2.2:4000).
+          Live cloud URL (https://mybill-m54k.onrender.com), Wi-Fi LAN IP, or Android Emulator (http://10.0.2.2:4000).
         </Text>
         <TextInput
           value={urlInput}

@@ -4,7 +4,7 @@ import type { AuthUser } from '../types/api';
 
 const STORAGE_KEY = 'mybill_mobile_session_v1';
 
-const DEFAULT_API_URL = 'http://192.168.29.163:4000';
+const DEFAULT_API_URL = 'https://mybill-m54k.onrender.com';
 
 interface PersistedSession {
   serverUrl: string;
@@ -23,8 +23,12 @@ interface AuthState {
   logout: () => Promise<void>;
 }
 
-function normalizeUrl(url: string): string {
-  return url.trim().replace(/\/+$/, '') || DEFAULT_API_URL;
+export function normalizeServerUrl(url: string): string {
+  const trimmed = url.trim().replace(/\/+$/, '');
+  if (!trimmed) return DEFAULT_API_URL;
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  const isLocal = /^(localhost|127\.0\.0\.1|10\.0\.2\.2|192\.168\.|10\.)/i.test(trimmed);
+  return `${isLocal ? 'http' : 'https'}://${trimmed}`;
 }
 
 async function persist(next: PersistedSession): Promise<void> {
@@ -47,7 +51,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<PersistedSession>;
         set({
-          serverUrl: parsed.serverUrl ? normalizeUrl(parsed.serverUrl) : DEFAULT_API_URL,
+          serverUrl: parsed.serverUrl ? normalizeServerUrl(parsed.serverUrl) : DEFAULT_API_URL,
           token: parsed.token ?? null,
           user: parsed.user ?? null,
           hydrated: true,
@@ -61,7 +65,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   setServerUrl: async (url: string) => {
-    const clean = normalizeUrl(url);
+    const clean = normalizeServerUrl(url);
     set({ serverUrl: clean });
     await persist({ serverUrl: clean, token: get().token, user: get().user });
   },

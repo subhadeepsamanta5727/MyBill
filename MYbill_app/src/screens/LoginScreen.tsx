@@ -83,13 +83,19 @@ export function LoginScreen() {
             <TextInput
               value={urlInput}
               onChangeText={setUrlInput}
-              placeholder="http://192.168.29.163:4000"
+              placeholder="https://mybill-m54k.onrender.com"
               autoCapitalize="none"
               autoCorrect={false}
               keyboardType="url"
               style={styles.input}
             />
             <View style={styles.presetRow}>
+              <TouchableOpacity
+                onPress={() => setUrlInput('https://mybill-m54k.onrender.com')}
+                style={styles.presetChip}
+              >
+                <Text style={styles.presetText}>Live Server</Text>
+              </TouchableOpacity>
               <TouchableOpacity
                 onPress={() => setUrlInput('http://192.168.29.163:4000')}
                 style={styles.presetChip}

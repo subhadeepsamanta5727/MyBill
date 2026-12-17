@@ -1,5 +1,5 @@
 import { QueryClient } from '@tanstack/react-query';
-import { useAuthStore } from '../store/authStore';
+import { normalizeServerUrl, useAuthStore } from '../store/authStore';
 
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -40,7 +40,7 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
   } catch (err) {
     throw new ApiError(
       0,
-      `Cannot connect to API server (${base}). Check Wi-Fi and Server URL.`
+      `Cannot connect to API server (${base}). Check internet/Wi-Fi and Server URL (free cloud servers may take ~30-50s to wake up).`
     );
   }
 
@@ -67,9 +67,9 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
 }
 
 export async function testServerHealth(urlInput: string): Promise<{ ok: boolean; message: string }> {
-  const clean = urlInput.trim().replace(/\/+$/, '');
+  const clean = normalizeServerUrl(urlInput);
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5000);
+  const timer = setTimeout(() => controller.abort(), 60000);
   try {
     const res = await fetch(`${clean}/api/health`, { signal: controller.signal });
     const data = (await res.json()) as { ok?: boolean; service?: string };
@@ -77,8 +77,14 @@ export async function testServerHealth(urlInput: string): Promise<{ ok: boolean;
       return { ok: true, message: `Connected to ${data.service ?? 'MyBill API'}` };
     }
     return { ok: false, message: `Server returned HTTP ${res.status}` };
-  } catch {
-    return { ok: false, message: `Unreachable: ${clean}/api/health` };
+  } catch (err) {
+    const timedOut = err instanceof Error && err.name === 'AbortError';
+    return {
+      ok: false,
+      message: timedOut
+        ? `Timed out waiting for ${clean}/api/health`
+        : `Unreachable: ${clean}/api/health`,
+    };
   } finally {
     clearTimeout(timer);
   }
