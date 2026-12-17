@@ -131,6 +131,8 @@ export function NewBillScreen() {
   const businessStateCode = profileQuery.data?.stateCode ?? '27';
   const posStateCode = activeParty?.stateCode ?? businessStateCode;
   const isIntraState = businessStateCode === posStateCode;
+  const saleGstEnabled =
+    invoiceType === 'PURCHASE' ? true : (profileQuery.data?.enableGstOnSale ?? true);
 
   const computedLines = useMemo(
     () =>
@@ -154,14 +156,14 @@ export function NewBillScreen() {
             discountPaise:
               l.discountMode === 'FLAT' ? Math.max(0, rupeesToPaise(l.discountText || '0')) : 0,
             discountPercent: l.discountMode === 'PERCENT' ? Math.min(100, discNum) : 0,
-            gstRate: l.item.gstRate,
-            taxInclusive: l.item.taxInclusive,
+            gstRate: saleGstEnabled ? l.item.gstRate : 0,
+            taxInclusive: saleGstEnabled ? l.item.taxInclusive : false,
           },
           businessStateCode,
           posStateCode
         );
       }),
-    [lines, businessStateCode, posStateCode]
+    [lines, saleGstEnabled, businessStateCode, posStateCode]
   );
 
   const rawDiscountNum = Math.max(0, Number.parseFloat(billDiscountText) || 0);
@@ -284,6 +286,7 @@ export function NewBillScreen() {
           paymentMode: invoiceType === 'ESTIMATE' ? 'CREDIT' : paymentMode,
           paymentRef: '',
           enableRoundOff,
+          gstEnabled: saleGstEnabled,
           challanNumber:
             invoiceType === 'SALE' && (profileQuery.data?.showChallanNumber ?? true)
               ? challanNumber.trim()
@@ -412,7 +415,9 @@ export function NewBillScreen() {
           </View>
           <View style={styles.taxBadge}>
             <Text style={styles.taxBadgeText}>
-              {isIntraState ? 'Intra-State GST' : 'Inter-State IGST'} ({getStateName(posStateCode)})
+              {!saleGstEnabled
+                ? 'Non-GST Bill'
+                : `${isIntraState ? 'Intra-State GST' : 'Inter-State IGST'} (${getStateName(posStateCode)})`}
             </Text>
           </View>
         </View>
@@ -583,10 +588,12 @@ export function NewBillScreen() {
                           style={styles.serialInput}
                         />
                       )}
-                      <Text style={styles.smallMeta}>
-                        GST {l.item.gstRate}% ({l.item.taxInclusive ? 'Incl.' : 'Excl.'})
-                        {calc ? ` • Tax ${formatINR(calc.totalTaxPaise)}` : ''}
-                      </Text>
+                      {saleGstEnabled && (
+                        <Text style={styles.smallMeta}>
+                          GST {l.item.gstRate}% ({l.item.taxInclusive ? 'Incl.' : 'Excl.'})
+                          {calc ? ` • Tax ${formatINR(calc.totalTaxPaise)}` : ''}
+                        </Text>
+                      )}
                     </View>
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                       <TouchableOpacity
@@ -707,26 +714,30 @@ export function NewBillScreen() {
         </View>
 
         <View style={styles.card}>
-          <View style={styles.rowBetween}>
-            <Text style={styles.subText}>Taxable Value</Text>
-            <Text style={styles.valText}>{formatINR(summary.subTotalTaxablePaise)}</Text>
-          </View>
-          {isIntraState ? (
+          {saleGstEnabled && (
             <>
-              <View style={[styles.rowBetween, { marginTop: 4 }]}>
-                <Text style={styles.subText}>CGST</Text>
-                <Text style={styles.valText}>{formatINR(summary.totalCgstPaise)}</Text>
+              <View style={styles.rowBetween}>
+                <Text style={styles.subText}>Taxable Value</Text>
+                <Text style={styles.valText}>{formatINR(summary.subTotalTaxablePaise)}</Text>
               </View>
-              <View style={[styles.rowBetween, { marginTop: 4 }]}>
-                <Text style={styles.subText}>SGST</Text>
-                <Text style={styles.valText}>{formatINR(summary.totalSgstPaise)}</Text>
-              </View>
+              {isIntraState ? (
+                <>
+                  <View style={[styles.rowBetween, { marginTop: 4 }]}>
+                    <Text style={styles.subText}>CGST</Text>
+                    <Text style={styles.valText}>{formatINR(summary.totalCgstPaise)}</Text>
+                  </View>
+                  <View style={[styles.rowBetween, { marginTop: 4 }]}>
+                    <Text style={styles.subText}>SGST</Text>
+                    <Text style={styles.valText}>{formatINR(summary.totalSgstPaise)}</Text>
+                  </View>
+                </>
+              ) : (
+                <View style={[styles.rowBetween, { marginTop: 4 }]}>
+                  <Text style={styles.subText}>IGST</Text>
+                  <Text style={styles.valText}>{formatINR(summary.totalIgstPaise)}</Text>
+                </View>
+              )}
             </>
-          ) : (
-            <View style={[styles.rowBetween, { marginTop: 4 }]}>
-              <Text style={styles.subText}>IGST</Text>
-              <Text style={styles.valText}>{formatINR(summary.totalIgstPaise)}</Text>
-            </View>
           )}
 
           <View style={[styles.rowBetween, { marginTop: 10 }]}>

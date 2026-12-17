@@ -55,6 +55,7 @@ export const businessProfileSchema = z.object({
   creditNotePrefix: z.string().trim().min(1).max(8).default('CN-'),
   nextCreditNoteSeq: z.number().int().min(1).default(1),
   showLineGst: z.boolean().default(true),
+  enableGstOnSale: z.boolean().default(true),
   showChallanNumber: z.boolean().default(true),
   defaultPrintFormat: z.enum(PRINT_FORMATS).default('A4'),
   normalTheme: z.enum(NORMAL_PRINTER_THEMES).default('CRIMSON_CLASSIC'),
@@ -76,6 +77,7 @@ export const businessProfileSchema = z.object({
 
 export const businessPreferencesPatchSchema = z.object({
   showLineGst: z.boolean().optional(),
+  enableGstOnSale: z.boolean().optional(),
   showChallanNumber: z.boolean().optional(),
   defaultPrintFormat: z.enum(PRINT_FORMATS).optional(),
   normalTheme: z.enum(NORMAL_PRINTER_THEMES).optional(),
@@ -163,6 +165,7 @@ export const createInvoiceSchema = z.object({
   paymentMode: z.enum(PAYMENT_MODES).default('CASH'),
   paymentRef: z.string().trim().default(''),
   enableRoundOff: z.boolean().default(true),
+  gstEnabled: z.boolean().optional(),
   challanNumber: z.string().trim().max(40).optional(),
   billImageUrl: z.string().trim().optional(),
   billImagePublicId: z.string().trim().optional(),

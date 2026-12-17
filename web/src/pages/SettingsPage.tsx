@@ -85,6 +85,23 @@ export function SettingsPage() {
     onError: (err: Error) => setStatusMsg(`Error: ${err.message}`),
   });
 
+  const toggleSaleGstMutation = useMutation({
+    mutationFn: (nextVal: boolean) =>
+      apiFetch<BusinessProfileDto>('/api/business-profile/preferences', {
+        method: 'PATCH',
+        body: JSON.stringify({ enableGstOnSale: nextVal }),
+      }),
+    onSuccess: (updated) => {
+      qc.setQueryData(['business-profile'], updated);
+      setStatusMsg(
+        updated.enableGstOnSale
+          ? 'GST on New Sale Bill turned ON'
+          : 'GST on New Sale Bill turned OFF (Non-GST Total-only bills)'
+      );
+    },
+    onError: (err: Error) => setStatusMsg(`Error: ${err.message}`),
+  });
+
   const toggleLineGstMutation = useMutation({
     mutationFn: (nextVal: boolean) =>
       apiFetch<BusinessProfileDto>('/api/business-profile/preferences', {
@@ -163,6 +180,45 @@ export function SettingsPage() {
             {statusMsg}
           </span>
         )}
+      </div>
+
+      {/* New Sale Bill GST On/Off Toggle */}
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-red-200 bg-white p-4 shadow-sm">
+        <div>
+          <div className="text-sm font-extrabold text-neutral-900">
+            GST on New Sale Bill
+          </div>
+          <p className="mt-0.5 text-xs text-neutral-500">
+            <span className="font-semibold text-red-700">ON:</span> Applies item GST and shows Taxable Subtotal with CGST/SGST/IGST.{' '}
+            <span className="font-semibold text-neutral-700">OFF:</span> Bills without GST (0%) and hides Taxable Subtotal &amp; CGST/SGST/IGST—showing only Total.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          role="switch"
+          aria-checked={profile?.enableGstOnSale ?? true}
+          disabled={!isAdmin || toggleSaleGstMutation.isPending}
+          onClick={() => toggleSaleGstMutation.mutate(!(profile?.enableGstOnSale ?? true))}
+          className={`inline-flex items-center gap-2.5 rounded-full border px-3 py-1.5 text-xs font-extrabold transition disabled:opacity-60 ${
+            (profile?.enableGstOnSale ?? true)
+              ? 'border-red-600 bg-red-600 text-white shadow-sm'
+              : 'border-neutral-300 bg-neutral-100 text-neutral-700'
+          }`}
+        >
+          <span
+            className={`relative inline-flex h-5 w-9 items-center rounded-full transition ${
+              (profile?.enableGstOnSale ?? true) ? 'bg-red-800' : 'bg-neutral-300'
+            }`}
+          >
+            <span
+              className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition ${
+                (profile?.enableGstOnSale ?? true) ? 'translate-x-4' : 'translate-x-1'
+              }`}
+            />
+          </span>
+          <span>{(profile?.enableGstOnSale ?? true) ? 'ON' : 'OFF'}</span>
+        </button>
       </div>
 
       {/* Billing & Invoice GST Display Toggle */}

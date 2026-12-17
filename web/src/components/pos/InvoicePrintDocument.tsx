@@ -55,6 +55,9 @@ export function InvoicePrintDocument({
     invoiceFooterNote,
   } = config;
   const accentColor = normalizeHexColor(invoiceColor);
+  const isNonGstBill = invoice.gstEnabled === false;
+  const showTaxBreakdown = !invoice.isQuickSale && !isNonGstBill;
+  const effectiveShowLineGst = showTaxBreakdown && showLineGst;
 
   const qrAmountPaise =
     invoice.balanceDuePaise > 0 ? invoice.balanceDuePaise : invoice.grandTotalPaise;
@@ -171,12 +174,14 @@ export function InvoicePrintDocument({
                 Challan No: <span className="font-mono font-semibold">{invoice.challanNumber}</span>
               </div>
             )}
-            <div
-              style={isCrimson ? { color: accentColor } : undefined}
-              className="mt-1 text-xs font-semibold text-neutral-700"
-            >
-              {invoice.isIntraState ? 'Intra-State (CGST + SGST)' : 'Inter-State (IGST)'}
-            </div>
+            {!isNonGstBill && (
+              <div
+                style={isCrimson ? { color: accentColor } : undefined}
+                className="mt-1 text-xs font-semibold text-neutral-700"
+              >
+                {invoice.isIntraState ? 'Intra-State (CGST + SGST)' : 'Inter-State (IGST)'}
+              </div>
+            )}
           </div>
         </div>
 
@@ -298,7 +303,7 @@ export function InvoicePrintDocument({
               >
                 Rate
               </th>
-              {!invoice.isQuickSale && (
+              {showTaxBreakdown && (
                 <>
                   <th
                     style={isCrimson ? { borderColor: accentColor } : undefined}
@@ -312,7 +317,7 @@ export function InvoicePrintDocument({
                   >
                     Taxable
                   </th>
-                  {showLineGst && (
+                  {effectiveShowLineGst && (
                     <th
                       style={isCrimson ? { borderColor: accentColor } : undefined}
                       className={`px-2 py-1.5 text-right ${
@@ -362,7 +367,7 @@ export function InvoicePrintDocument({
                     {!invoice.isQuickSale && (
                       <div className="text-[10px] text-neutral-500">
                         HSN: {l.hsnCode || '-'}
-                        {showLineGst
+                        {effectiveShowLineGst
                           ? ` • ${l.gstRate}% ${l.taxInclusive ? '(Incl.)' : '(Excl.)'}`
                           : ''}
                       </div>
@@ -374,12 +379,12 @@ export function InvoicePrintDocument({
                   <td className={`${cellBorder} px-2 py-1.5 text-right tabular-nums`}>
                     {formatINR(l.unitPricePaise)}
                   </td>
-                  {!invoice.isQuickSale && (
+                  {showTaxBreakdown && (
                     <>
                       <td className={`${cellBorder} px-2 py-1.5 text-right tabular-nums`}>
                         {formatINR(l.taxableValuePaise)}
                       </td>
-                      {showLineGst && (
+                      {effectiveShowLineGst && (
                         <td className={`${cellBorder} px-2 py-1.5 text-right tabular-nums`}>
                           {formatINR(l.totalTaxPaise)}
                           <div className="text-[10px] text-neutral-500">
@@ -470,7 +475,7 @@ export function InvoicePrintDocument({
                   : 'rounded-lg border border-neutral-200 bg-neutral-50/60'
             }`}
           >
-            {invoice.isQuickSale ? (
+            {invoice.isQuickSale || isNonGstBill ? (
               <>
                 <div className="flex justify-between">
                   <span className="text-neutral-600">Total Items</span>
@@ -696,7 +701,8 @@ export function InvoicePrintDocument({
               )}
               <div className="flex justify-between text-[10px]">
                 <span>
-                  {l.enteredQty} {l.unitLabel} x {formatINR(l.unitPricePaise)} ({l.gstRate}%)
+                  {l.enteredQty} {l.unitLabel} x {formatINR(l.unitPricePaise)}
+                  {isNonGstBill ? '' : ` (${l.gstRate}%)`}
                 </span>
                 <span className="tabular-nums">{formatINR(l.lineTotalPaise)}</span>
               </div>
@@ -706,7 +712,7 @@ export function InvoicePrintDocument({
       </div>
 
       <div className="space-y-0.5 border-b border-dashed border-black py-1.5 text-[10px]">
-        {invoice.isQuickSale ? (
+        {invoice.isQuickSale || isNonGstBill ? (
           <>
             <div className="flex justify-between">
               <span>Total Items:</span>

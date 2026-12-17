@@ -94,6 +94,7 @@ export interface InvoiceRecord {
   paymentStatus: 'UNPAID' | 'PARTIAL' | 'PAID' | 'CONVERTED';
   paymentMode: string;
   isQuickSale?: boolean;
+  gstEnabled?: boolean;
   challanNumber?: string;
   billImageUrl?: string;
   billImagePublicId?: string;

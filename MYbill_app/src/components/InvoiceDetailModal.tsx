@@ -38,6 +38,7 @@ function escapeHtml(text: string): string {
 
 function buildPrintHtml(invoice: InvoiceRecord, profile?: BusinessProfileDto): string {
   const accent = profile?.invoiceColor ?? '#dc2626';
+  const showBillGst = invoice.gstEnabled !== false && !invoice.isQuickSale;
   const rows = invoice.lines
     .map(
       (line, idx) => `
@@ -97,8 +98,8 @@ function buildPrintHtml(invoice: InvoiceRecord, profile?: BusinessProfileDto): s
           <tbody>${rows}</tbody>
         </table>
         <div class="totals">
-          <div>Taxable: ${formatINR(invoice.subTotalTaxablePaise)}</div>
-          <div>Total Tax: ${formatINR(invoice.totalTaxPaise)}</div>
+          ${showBillGst ? `<div>Taxable: ${formatINR(invoice.subTotalTaxablePaise)}</div>` : ''}
+          ${showBillGst ? `<div>Total Tax: ${formatINR(invoice.totalTaxPaise)}</div>` : ''}
           ${invoice.billDiscountPaise > 0 ? `<div>Discount: -${formatINR(invoice.billDiscountPaise)}</div>` : ''}
           ${invoice.shippingPaise > 0 ? `<div>${escapeHtml(invoice.shippingLabel || 'Shipping Charges')}: +${formatINR(invoice.shippingPaise)}</div>` : ''}
           ${
@@ -279,7 +280,7 @@ export function InvoiceDetailModal({
                       {invoice.isQuickSale
                         ? `${line.enteredQty} × ${formatINR(line.unitPricePaise)}`
                         : `${line.enteredQty} ${line.unitLabel} × ${formatINR(line.unitPricePaise)}`}
-                      {line.gstRate > 0 ? ` • GST ${line.gstRate}%` : ''}
+                      {invoice.gstEnabled !== false && line.gstRate > 0 ? ` • GST ${line.gstRate}%` : ''}
                     </Text>
                   </View>
                   <Text style={styles.lineAmt}>{formatINR(line.lineTotalPaise)}</Text>
@@ -288,14 +289,18 @@ export function InvoiceDetailModal({
             </View>
 
             <View style={styles.summaryBox}>
-              <View style={styles.sumRow}>
-                <Text style={styles.sumLabel}>Taxable</Text>
-                <Text style={styles.sumVal}>{formatINR(invoice.subTotalTaxablePaise)}</Text>
-              </View>
-              <View style={styles.sumRow}>
-                <Text style={styles.sumLabel}>GST Tax</Text>
-                <Text style={styles.sumVal}>{formatINR(invoice.totalTaxPaise)}</Text>
-              </View>
+              {invoice.gstEnabled !== false && !invoice.isQuickSale && (
+                <>
+                  <View style={styles.sumRow}>
+                    <Text style={styles.sumLabel}>Taxable</Text>
+                    <Text style={styles.sumVal}>{formatINR(invoice.subTotalTaxablePaise)}</Text>
+                  </View>
+                  <View style={styles.sumRow}>
+                    <Text style={styles.sumLabel}>GST Tax</Text>
+                    <Text style={styles.sumVal}>{formatINR(invoice.totalTaxPaise)}</Text>
+                  </View>
+                </>
+              )}
               {invoice.billDiscountPaise > 0 && (
                 <View style={styles.sumRow}>
                   <Text style={styles.sumLabel}>Discount</Text>

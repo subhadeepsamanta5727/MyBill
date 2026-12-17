@@ -76,6 +76,7 @@ export interface IInvoice extends Document {
   paymentStatus: 'UNPAID' | 'PARTIAL' | 'PAID' | 'CONVERTED';
   paymentMode: PaymentMode;
   isQuickSale?: boolean;
+  gstEnabled?: boolean;
   challanNumber?: string;
   billImageUrl?: string;
   billImagePublicId?: string;
@@ -189,6 +190,7 @@ const invoiceSchema = new Schema<IInvoice>(
       default: 'CASH',
     },
     isQuickSale: { type: Boolean, default: false },
+    gstEnabled: { type: Boolean, default: true },
     challanNumber: { type: String, default: '', trim: true },
     billImageUrl: { type: String, default: '', trim: true },
     billImagePublicId: { type: String, default: '', trim: true },

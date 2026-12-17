@@ -85,6 +85,7 @@ export interface InvoiceRecord {
   invoiceType: InvoiceType;
   invoiceDate: string;
   isQuickSale?: boolean;
+  gstEnabled?: boolean;
   challanNumber?: string;
   billImageUrl?: string;
   billImagePublicId?: string;

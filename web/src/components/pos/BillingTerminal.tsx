@@ -187,7 +187,8 @@ export function BillingTerminal({ section }: BillingTerminalProps) {
   }, [section, invoiceType, setInvoiceType]);
 
   const sellerStateCode = profile?.stateCode ?? '27';
-  const showLineGst = profile?.showLineGst ?? true;
+  const saleGstEnabled = section === 'PURCHASE' ? true : (profile?.enableGstOnSale ?? true);
+  const showLineGst = saleGstEnabled && (profile?.showLineGst ?? true);
   const showChallanNumberField =
     section === 'SALE' && invoiceType === 'SALE' && (profile?.showChallanNumber ?? true);
   const activePosStateCode = placeOfSupplyStateCode || sellerStateCode;
@@ -263,8 +264,8 @@ export function BillingTerminal({ section }: BillingTerminalProps) {
       discountMode: l.discountMode,
       discountPaise: l.discountPaise,
       discountPercent: l.discountPercent,
-      gstRate: l.item.gstRate,
-      taxInclusive: l.item.taxInclusive,
+      gstRate: saleGstEnabled ? l.item.gstRate : 0,
+      taxInclusive: saleGstEnabled ? l.item.taxInclusive : false,
     }));
     return calculateInvoiceTaxSummary(
       inputs,
@@ -281,6 +282,7 @@ export function BillingTerminal({ section }: BillingTerminalProps) {
     );
   }, [
     lines,
+    saleGstEnabled,
     sellerStateCode,
     activePosStateCode,
     enableRoundOff,
@@ -369,6 +371,7 @@ export function BillingTerminal({ section }: BillingTerminalProps) {
           paidPaise: effectivePaidPaise,
           paymentMode,
           enableRoundOff,
+          gstEnabled: saleGstEnabled,
           challanNumber: showChallanNumberField ? challanNumber.trim() : '',
           billImageUrl: proof.url,
           billImagePublicId: proof.publicId,
@@ -973,28 +976,32 @@ export function BillingTerminal({ section }: BillingTerminalProps) {
                     </span>
                   </div>
                 )}
-                <div className="flex justify-between">
-                  <span className="text-neutral-600">Taxable Subtotal</span>
-                  <span className="font-semibold tabular-nums">
-                    {formatINR(taxSummary.subTotalTaxablePaise)}
-                  </span>
-                </div>
-                {taxSummary.isIntraState ? (
+                {saleGstEnabled && (
                   <>
                     <div className="flex justify-between">
-                      <span className="text-neutral-600">CGST</span>
-                      <span className="tabular-nums">{formatINR(taxSummary.totalCgstPaise)}</span>
+                      <span className="text-neutral-600">Taxable Subtotal</span>
+                      <span className="font-semibold tabular-nums">
+                        {formatINR(taxSummary.subTotalTaxablePaise)}
+                      </span>
                     </div>
-                    <div className="flex justify-between">
-                      <span className="text-neutral-600">SGST</span>
-                      <span className="tabular-nums">{formatINR(taxSummary.totalSgstPaise)}</span>
-                    </div>
+                    {taxSummary.isIntraState ? (
+                      <>
+                        <div className="flex justify-between">
+                          <span className="text-neutral-600">CGST</span>
+                          <span className="tabular-nums">{formatINR(taxSummary.totalCgstPaise)}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-neutral-600">SGST</span>
+                          <span className="tabular-nums">{formatINR(taxSummary.totalSgstPaise)}</span>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="flex justify-between">
+                        <span className="text-neutral-600">IGST</span>
+                        <span className="tabular-nums">{formatINR(taxSummary.totalIgstPaise)}</span>
+                      </div>
+                    )}
                   </>
-                ) : (
-                  <div className="flex justify-between">
-                    <span className="text-neutral-600">IGST</span>
-                    <span className="tabular-nums">{formatINR(taxSummary.totalIgstPaise)}</span>
-                  </div>
                 )}
                 <div className="border-t border-red-100 pt-2">
                   <div className="text-[10px] font-bold uppercase tracking-wider text-red-700">

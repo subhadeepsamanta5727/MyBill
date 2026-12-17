@@ -76,6 +76,9 @@ export async function createInvoiceTransactional(
       session
     );
 
+    const effectiveGstEnabled =
+      dto.invoiceType === 'PURCHASE' ? true : (dto.gstEnabled ?? profile.enableGstOnSale ?? true);
+
     const uniqueItemIds = [...new Set(dto.lines.map((l) => l.itemId))];
     const itemDocs = await Item.find({ _id: { $in: uniqueItemIds } }, null, opts);
     const itemMap = new Map(itemDocs.map((item) => [item._id.toString(), item]));
@@ -103,8 +106,8 @@ export async function createInvoiceTransactional(
         discountMode: line.discountMode ?? 'FLAT',
         discountPaise: line.discountPaise ?? 0,
         discountPercent: line.discountPercent ?? 0,
-        gstRate: item.gstRate,
-        taxInclusive: item.taxInclusive,
+        gstRate: effectiveGstEnabled ? item.gstRate : 0,
+        taxInclusive: effectiveGstEnabled ? item.taxInclusive : false,
       };
     });
 
@@ -154,6 +157,7 @@ export async function createInvoiceTransactional(
           partyId: party._id,
           placeOfSupplyStateCode,
           isIntraState: taxSummary.isIntraState,
+          gstEnabled: effectiveGstEnabled,
           sellerSnapshot: {
             legalName: profile.legalName,
             tradeName: profile.tradeName,
@@ -481,6 +485,7 @@ export async function convertEstimateToSaleInvoice(
       paymentMode: 'CREDIT',
       paymentRef: '',
       enableRoundOff: estimate.roundOffPaise !== 0,
+      gstEnabled: estimate.gstEnabled,
       notes: estimate.notes
         ? `${estimate.notes} (Converted from ${estimate.invoiceNumber})`
         : `Converted from ${estimate.invoiceNumber}`,

@@ -220,16 +220,19 @@ export function downloadInvoicePdf(
 
   y += 29;
 
+  const isNonGstBill = invoice.gstEnabled === false;
+  const effectiveShowLineGst = !isNonGstBill && options.showLineGst;
+
   // Items Table
   const headRow = invoice.isQuickSale
     ? [['#', 'Item', 'Qty', 'Rate', 'Amount']]
-    : options.showLineGst
+    : effectiveShowLineGst
       ? [['#', 'Item & HSN', 'Qty', 'Rate', 'Disc', 'GST', 'Amount']]
       : [['#', 'Item & HSN', 'Qty', 'Rate', 'Disc', 'Amount']];
 
   const bodyRows = invoice.lines.map((line, idx) => {
     const amtText = formatPdfInr(line.lineTotalPaise);
-    if (invoice.isQuickSale) {
+    if (invoice.isQuickSale || isNonGstBill) {
       return [
         String(idx + 1),
         line.itemName,
@@ -244,7 +247,7 @@ export function downloadInvoicePdf(
     const rateText = formatPdfInr(line.unitPricePaise);
     const discText = line.discountAppliedPaise > 0 ? `-${formatPdfInr(line.discountAppliedPaise)}` : '-';
 
-    if (options.showLineGst) {
+    if (effectiveShowLineGst) {
       return [
         String(idx + 1),
         itemDesc,
@@ -266,7 +269,7 @@ export function downloadInvoicePdf(
         3: { cellWidth: 32, halign: 'right' },
         4: { cellWidth: 34, halign: 'right', fontStyle: 'bold' },
       }
-    : options.showLineGst
+    : effectiveShowLineGst
     ? {
         0: { cellWidth: 10, halign: 'center' },
         1: { cellWidth: 'auto' },
@@ -352,7 +355,7 @@ export function downloadInvoicePdf(
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
   let leftY = blockY + 6;
-  if (invoice.isQuickSale) {
+  if (invoice.isQuickSale || isNonGstBill) {
     doc.text('Total Items', margin + 3, leftY);
     doc.text(String(invoice.lines.length), margin + halfW - 3, leftY, {
       align: 'right',

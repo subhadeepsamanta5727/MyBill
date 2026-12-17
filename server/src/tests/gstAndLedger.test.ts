@@ -364,5 +364,33 @@ describe('Transactional Invoice & Ledger Integration', () => {
         stmt.summary.totalCreditPaise,
       stmt.summary.closingBalancePaise
     );
+
+    // Non-GST Sale Bill (gstEnabled: false): 0% GST charged even on 18% GST item
+    const nonGstSale = await createInvoiceTransactional({
+      invoiceType: 'SALE',
+      partyId: party._id.toString(),
+      placeOfSupplyStateCode: '27',
+      lines: [
+        {
+          itemId: item._id.toString(),
+          unitUsed: 'BASE',
+          enteredQty: 2,
+          unitPricePaise: item.salePricePaise,
+          discountPaise: 0,
+        },
+      ],
+      paidPaise: item.salePricePaise * 2,
+      paymentMode: 'CASH',
+      paymentRef: '',
+      enableRoundOff: false,
+      gstEnabled: false,
+      notes: 'Non-GST sale test',
+    });
+    assert.equal(nonGstSale.gstEnabled, false);
+    assert.equal(nonGstSale.totalTaxPaise, 0);
+    assert.equal(nonGstSale.totalCgstPaise, 0);
+    assert.equal(nonGstSale.totalSgstPaise, 0);
+    assert.equal(nonGstSale.totalIgstPaise, 0);
+    assert.equal(nonGstSale.grandTotalPaise, item.salePricePaise * 2);
   });
 });

@@ -198,6 +198,19 @@ export function SettingsScreen() {
             </View>
 
             <View style={styles.switchRow}>
+              <View style={{ flex: 1, paddingRight: 10 }}>
+                <Text style={styles.switchLabel}>GST on New Sale Bill</Text>
+                <Text style={[styles.sub, { marginBottom: 0, marginTop: 2 }]}>
+                  OFF creates Non-GST bills and hides Taxable Subtotal, CGST &amp; SGST (shows Total only).
+                </Text>
+              </View>
+              <Switch
+                value={p.enableGstOnSale ?? true}
+                onValueChange={(v) => prefMutation.mutate({ enableGstOnSale: v })}
+                trackColor={{ true: theme.colors.primary, false: '#d1d5db' }}
+              />
+            </View>
+            <View style={styles.switchRow}>
               <Text style={styles.switchLabel}>Show Challan No on Sales</Text>
               <Switch
                 value={p.showChallanNumber}
