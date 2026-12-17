@@ -303,7 +303,11 @@ export function BillingTerminal({ section }: BillingTerminalProps) {
 
   const billProfitSummary = useMemo(() => {
     if (section !== 'SALE') return null;
-    let totalCostPaise = 0;
+    let rawCostPaise = 0;
+    let exclGstCostPaise = 0;
+    let hasTaxableExclLine = false;
+    let hasInclLine = false;
+
     lines.forEach((line, idx) => {
       const calc = taxSummary.lines[idx];
       const baseQty =
@@ -311,22 +315,48 @@ export function BillingTerminal({ section }: BillingTerminalProps) {
         (line.unitUsed === 'SECONDARY' && line.item.secondaryUnit
           ? line.enteredQty * (line.item.conversionFactor || 1)
           : line.enteredQty);
-      totalCostPaise += Math.round(baseQty * (line.item.purchasePricePaise ?? 0));
+      const lineCost = Math.round(baseQty * (line.item.purchasePricePaise ?? 0));
+      rawCostPaise += lineCost;
+
+      if (saleGstEnabled && line.item.gstRate > 0) {
+        exclGstCostPaise += Math.round((lineCost * 100) / (100 + line.item.gstRate));
+        if (line.item.taxInclusive) {
+          hasInclLine = true;
+        } else {
+          hasTaxableExclLine = true;
+        }
+      } else {
+        exclGstCostPaise += lineCost;
+      }
     });
 
     const sign = invoiceType === 'CREDIT_NOTE' ? -1 : 1;
     const grossTaxablePaise = taxSummary.subTotalTaxablePaise;
     const billDiscPaise = taxSummary.billDiscountAppliedPaise;
-    const revenueBasePaise = saleGstEnabled
-      ? Math.max(0, grossTaxablePaise - billDiscPaise)
-      : taxSummary.grandTotalPaise;
+
+    // 1. GST OFF or all products GST-inclusive (or 0%): Grand Total - Cost
+    // 2. All products GST-exclusive: Taxable Subtotal - Cost (product cost - GST)
+    // 3. Mixed inclusive + exclusive with GST ON: Taxable Net - Cost (excl. GST)
+    const useGrandTotalMode = !saleGstEnabled || !hasTaxableExclLine;
+    const revenueLabel = useGrandTotalMode
+      ? 'Grand Total'
+      : hasInclLine
+        ? 'Taxable Net'
+        : 'Taxable Subtotal';
+    const costLabel = useGrandTotalMode ? 'Cost (COGS)' : 'Cost (Excl. GST)';
+    const revenueBasePaise = useGrandTotalMode
+      ? taxSummary.grandTotalPaise
+      : Math.max(0, grossTaxablePaise - billDiscPaise);
+    const totalCostPaise = useGrandTotalMode ? rawCostPaise : exclGstCostPaise;
+
     const profitPaise = (revenueBasePaise - totalCostPaise) * sign;
     const marginPercent =
       revenueBasePaise > 0 ? Math.round((profitPaise / revenueBasePaise) * 10000) / 100 : 0;
 
     return {
-      grandTotalPaise: taxSummary.grandTotalPaise,
-      netRevenuePaise: revenueBasePaise,
+      revenueLabel,
+      costLabel,
+      revenueBasePaise,
       totalCostPaise,
       billDiscPaise,
       profitPaise,
@@ -1029,13 +1059,13 @@ export function BillingTerminal({ section }: BillingTerminalProps) {
                   </div>
                   <div className="mt-2 grid grid-cols-3 gap-2 tabular-nums">
                     <div>
-                      <div className="text-[10px] text-neutral-500">Grand Total</div>
+                      <div className="text-[10px] text-neutral-500">{billProfitSummary.revenueLabel}</div>
                       <div className="font-semibold text-neutral-800">
-                        {formatINR(billProfitSummary.grandTotalPaise)}
+                        {formatINR(billProfitSummary.revenueBasePaise)}
                       </div>
                     </div>
                     <div>
-                      <div className="text-[10px] text-neutral-500">Cost (COGS)</div>
+                      <div className="text-[10px] text-neutral-500">{billProfitSummary.costLabel}</div>
                       <div className="font-semibold text-neutral-800">
                         {formatINR(billProfitSummary.totalCostPaise)}
                       </div>
