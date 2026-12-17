@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { useRoute } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery } from '@tanstack/react-query';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
@@ -127,6 +128,7 @@ function buildLedgerPdfHtml(
 }
 
 export function PartyLedgerScreen() {
+  const insets = useSafeAreaInsets();
   const route = useRoute<any>();
   const initialParty = route.params?.party as PartyRecord;
   const [partyState, setPartyState] = useState<PartyRecord>(initialParty);
@@ -173,7 +175,7 @@ export function PartyLedgerScreen() {
   return (
     <ScrollView
       style={styles.container}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[styles.content, { paddingBottom: 28 + insets.bottom }]}
       refreshControl={
         <RefreshControl
           refreshing={ledgerQuery.isRefetching}

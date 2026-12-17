@@ -5,7 +5,11 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { StatusBar } from 'expo-status-bar';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import {
+  initialWindowMetrics,
+  SafeAreaProvider,
+  useSafeAreaInsets,
+} from 'react-native-safe-area-context';
 import { Calculator, Home, Menu, Search, Users } from 'lucide-react-native';
 import { queryClient } from './src/api/client';
 import { DashboardScreen } from './src/screens/DashboardScreen';
@@ -56,6 +60,9 @@ function MoreNavigator() {
 }
 
 function MainTabs() {
+  const insets = useSafeAreaInsets();
+  const bottomInset = Math.max(insets.bottom, 6);
+
   return (
     <Tab.Navigator
       initialRouteName="QuickSale"
@@ -66,8 +73,8 @@ function MainTabs() {
         tabBarStyle: {
           borderTopColor: theme.colors.border,
           backgroundColor: '#fff',
-          height: 60,
-          paddingBottom: 6,
+          height: 54 + bottomInset,
+          paddingBottom: bottomInset,
           paddingTop: 6,
         },
         tabBarLabelStyle: { fontSize: 11, fontWeight: '700' },
@@ -157,7 +164,7 @@ function RootNavigator() {
 
 export default function App() {
   return (
-    <SafeAreaProvider>
+    <SafeAreaProvider initialMetrics={initialWindowMetrics}>
       <QueryClientProvider client={queryClient}>
         <StatusBar style="light" />
         <RootNavigator />
