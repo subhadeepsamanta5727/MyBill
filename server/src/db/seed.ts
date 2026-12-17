@@ -11,9 +11,9 @@ import { User } from '../models/User.js';
 import { createInvoiceTransactional } from '../services/invoiceService.js';
 
 export async function ensureSeeded(): Promise<void> {
-  const existingProfile = await BusinessProfile.findOne({ key: 'DEFAULT' });
-  if (!existingProfile) {
-    await BusinessProfile.create({
+  let profile = await BusinessProfile.findOne({ key: 'DEFAULT' });
+  if (!profile) {
+    profile = await BusinessProfile.create({
       key: 'DEFAULT',
       legalName: 'MyBill Business',
       tradeName: 'MyBill Store',
@@ -38,6 +38,20 @@ export async function ensureSeeded(): Promise<void> {
       nextPaymentOutSeq: 1,
       expensePrefix: 'EXP-',
       nextExpenseSeq: 1,
+    });
+  }
+
+  const walkInExists = await Party.exists({ name: /walk[\s-]*in/i });
+  if (!walkInExists) {
+    await Party.create({
+      name: 'Walk-in Cash Customer',
+      type: 'CUSTOMER',
+      phone: '',
+      address: '',
+      gstin: '',
+      stateCode: profile.stateCode || '27',
+      openingBalancePaise: 0,
+      currentBalancePaise: 0,
     });
   }
 
@@ -228,19 +242,9 @@ export async function seedDemoData(): Promise<void> {
     );
   }
 
-  const partyCount = await Party.countDocuments();
-  if (partyCount === 0) {
+  const nonWalkInPartyCount = await Party.countDocuments({ name: { $not: /walk[\s-]*in/i } });
+  if (nonWalkInPartyCount === 0) {
     await Party.insertMany([
-      {
-        name: 'Walk-in Cash Customer',
-        type: 'CUSTOMER',
-        phone: '9000000000',
-        address: 'Counter Retail Sale, Pune',
-        gstin: '',
-        stateCode: '27',
-        openingBalancePaise: 0,
-        currentBalancePaise: 0,
-      },
       {
         name: 'Deccan Office Supplies LLP',
         type: 'CUSTOMER',
