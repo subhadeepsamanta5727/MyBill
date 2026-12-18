@@ -388,10 +388,10 @@ export function PartyLedgerScreen() {
             >
               <View style={styles.actionBtnTop}>
                 <Receipt size={16} color="#fff" />
-                <Text style={styles.actionBtnTitle}>PayLater Bill</Text>
+                <Text style={styles.actionBtnTitle}>PayLater</Text>
               </View>
               <Text style={styles.actionBtnSub}>
-                {isSupplierOnly ? 'Credit Purchase' : 'Quick Bill = Balance'}
+                {isSupplierOnly ? 'Credit Purchase' : 'Credit Bill'}
               </Text>
             </TouchableOpacity>
           </View>
@@ -420,8 +420,8 @@ export function PartyLedgerScreen() {
         onClose={() => setPayLaterOpen(false)}
         onSaved={(created) => {
           Alert.alert(
-            'PayLater Bill Saved',
-            `${created.invoiceNumber} created for ${party.name} with ${formatINR(created.balanceDuePaise)} due balance.`,
+            'Bill Saved',
+            `${created.invoiceNumber} created for ${party.name} (Total: ${formatINR(created.grandTotalPaise)}, Balance: ${formatINR(created.balanceDuePaise)}).`,
             [
               { text: 'OK', style: 'cancel' },
               {

@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   Modal,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -18,6 +19,7 @@ import { theme } from '../theme';
 import type { InvoiceRecord, PartyRecord } from '../types/api';
 
 const QUICK_ADD_RUPEES = [100, 500, 1000] as const;
+const PAY_MODES = ['CASH', 'UPI', 'BANK_TRANSFER', 'CHEQUE'] as const;
 
 interface Props {
   visible: boolean;
@@ -36,20 +38,24 @@ export function PayLaterBillModal({
 }: Props) {
   const insets = useSafeAreaInsets();
   const [amountText, setAmountText] = useState('');
+  const [paidText, setPaidText] = useState('');
+  const [paymentMode, setPaymentMode] = useState<(typeof PAY_MODES)[number]>('CASH');
   const [note, setNote] = useState('');
 
   useEffect(() => {
     if (!visible) return;
     setAmountText('');
+    setPaidText('');
+    setPaymentMode('CASH');
     setNote('');
   }, [visible, party?._id]);
 
   const amountPaise = Math.max(0, rupeesToPaise(amountText || '0'));
+  const rawPaidPaise = Math.max(0, rupeesToPaise(paidText || '0'));
+  const paidPaise = Math.min(amountPaise, rawPaidPaise);
+  const balancePaise = Math.max(0, amountPaise - paidPaise);
   const baseBalancePaise = currentBalancePaise ?? party?.currentBalancePaise ?? 0;
   const isSupplierOnly = party?.type === 'SUPPLIER';
-  const projectedBalancePaise = isSupplierOnly
-    ? baseBalancePaise - amountPaise
-    : baseBalancePaise + amountPaise;
 
   const createPayLaterMutation = useMutation({
     mutationFn: async () => {
@@ -63,10 +69,10 @@ export function PayLaterBillModal({
           body: JSON.stringify({
             partyId: party._id,
             totalAmountPaise: amountPaise,
-            paidPaise: 0,
-            paymentMode: 'CASH',
+            paidPaise,
+            paymentMode,
             paymentRef: '',
-            notes: note.trim() || `PayLater Purchase Bill (${party.name})`,
+            notes: note.trim() || `PayLater Purchase (${party.name})`,
           }),
         });
       }
@@ -82,8 +88,8 @@ export function PayLaterBillModal({
             },
           ],
           billDiscountPaise: 0,
-          paidPaise: 0,
-          paymentMode: 'CASH',
+          paidPaise,
+          paymentMode,
           paymentRef: '',
           notes: note.trim() || `PayLater Quick Bill (${party.name})`,
         }),
@@ -102,7 +108,7 @@ export function PayLaterBillModal({
       onSaved?.(created);
     },
     onError: (err) => {
-      Alert.alert('PayLater Bill Error', err instanceof Error ? err.message : 'Unable to save bill');
+      Alert.alert('PayLater Error', err instanceof Error ? err.message : 'Unable to save bill');
     },
   });
 
@@ -124,7 +130,7 @@ export function PayLaterBillModal({
           },
         ]}
       >
-        <View style={styles.card}>
+        <View style={[styles.card, { maxHeight: '90%' }]}>
           <View style={styles.headerRow}>
             <View style={styles.titleWrap}>
               <View style={styles.iconBadge}>
@@ -132,7 +138,7 @@ export function PayLaterBillModal({
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.title}>
-                  {isSupplierOnly ? 'PayLater Purchase Bill' : 'PayLater Bill'}
+                  {isSupplierOnly ? 'PayLater Purchase' : 'PayLater'}
                 </Text>
                 <Text style={styles.sub}>
                   {party.name} • Current Bal: {formatINR(baseBalancePaise, true)}
@@ -144,85 +150,117 @@ export function PayLaterBillModal({
             </TouchableOpacity>
           </View>
 
-          <Text style={styles.label}>Amount (₹)</Text>
-          <View style={styles.amountInputWrap}>
-            <Text style={styles.rupeePrefix}>₹</Text>
-            <TextInput
-              value={amountText}
-              onChangeText={setAmountText}
-              keyboardType="decimal-pad"
-              placeholder="0.00"
-              placeholderTextColor="#9ca3af"
-              autoFocus
-              style={styles.amountInput}
-            />
-          </View>
-
-          <View style={styles.presetRow}>
-            {QUICK_ADD_RUPEES.map((amt) => (
-              <TouchableOpacity
-                key={amt}
-                onPress={() => addPresetAmount(amt)}
-                style={styles.presetChip}
-              >
-                <Text style={styles.presetChipText}>+₹{amt}</Text>
-              </TouchableOpacity>
-            ))}
-            {amountPaise > 0 && (
-              <TouchableOpacity onPress={() => setAmountText('')} style={styles.clearChip}>
-                <Text style={styles.clearChipText}>Clear</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-
-          <Text style={styles.label}>Note / Particulars (Optional)</Text>
-          <TextInput
-            value={note}
-            onChangeText={setNote}
-            placeholder="e.g. Credit purchase items"
-            style={styles.noteInput}
-          />
-
-          <View style={styles.summaryCard}>
-            <View style={styles.summaryRow}>
-              <Text style={styles.summaryLabel}>Quick Bill Total</Text>
-              <Text style={styles.summaryVal}>{formatINR(amountPaise)}</Text>
+          <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+            <Text style={styles.label}>Quick Bill Amount (₹)</Text>
+            <View style={styles.amountInputWrap}>
+              <Text style={styles.rupeePrefix}>₹</Text>
+              <TextInput
+                value={amountText}
+                onChangeText={setAmountText}
+                keyboardType="decimal-pad"
+                placeholder="0.00"
+                placeholderTextColor="#9ca3af"
+                autoFocus
+                style={styles.amountInput}
+              />
             </View>
-            <View style={styles.summaryRow}>
-              <Text style={styles.summaryLabel}>Paid Now</Text>
-              <Text style={styles.summaryVal}>₹0.00</Text>
-            </View>
-            <View style={[styles.summaryRow, styles.summaryRowDue]}>
-              <Text style={styles.dueLabel}>Balance Due on Bill</Text>
-              <Text style={styles.dueVal}>{formatINR(amountPaise)}</Text>
-            </View>
-            <View style={styles.summaryRow}>
-              <Text style={styles.summaryLabel}>New Ledger Balance</Text>
-              <Text style={[styles.summaryVal, { color: theme.colors.primary }]}>
-                {formatINR(projectedBalancePaise, true)}
-              </Text>
-            </View>
-          </View>
 
-          <View style={styles.footerRow}>
-            <TouchableOpacity onPress={onClose} style={styles.cancelBtn}>
-              <Text style={styles.cancelBtnText}>Cancel</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => createPayLaterMutation.mutate()}
-              disabled={amountPaise <= 0 || createPayLaterMutation.isPending}
-              style={[
-                styles.saveBtn,
-                (amountPaise <= 0 || createPayLaterMutation.isPending) && { opacity: 0.55 },
-              ]}
-            >
-              {createPayLaterMutation.isPending ? (
-                <ActivityIndicator size="small" color="#fff" />
-              ) : (
-                <Text style={styles.saveBtnText}>Save PayLater Bill</Text>
+            <View style={styles.presetRow}>
+              {QUICK_ADD_RUPEES.map((amt) => (
+                <TouchableOpacity
+                  key={amt}
+                  onPress={() => addPresetAmount(amt)}
+                  style={styles.presetChip}
+                >
+                  <Text style={styles.presetChipText}>+₹{amt}</Text>
+                </TouchableOpacity>
+              ))}
+              {amountPaise > 0 && (
+                <TouchableOpacity onPress={() => setAmountText('')} style={styles.clearChip}>
+                  <Text style={styles.clearChipText}>Clear</Text>
+                </TouchableOpacity>
               )}
-            </TouchableOpacity>
-          </View>
+            </View>
+
+            <Text style={styles.label}>Paid Now (₹) (Optional)</Text>
+            <View style={styles.paidInputWrap}>
+              <Text style={styles.paidPrefix}>₹</Text>
+              <TextInput
+                value={paidText}
+                onChangeText={setPaidText}
+                keyboardType="decimal-pad"
+                placeholder="0.00"
+                placeholderTextColor="#9ca3af"
+                style={styles.paidInput}
+              />
+            </View>
+
+            {paidPaise > 0 && (
+              <View style={[styles.presetRow, { marginTop: 8 }]}>
+                {PAY_MODES.map((m) => (
+                  <TouchableOpacity
+                    key={m}
+                    onPress={() => setPaymentMode(m)}
+                    style={[styles.modeChip, paymentMode === m && styles.modeChipActive]}
+                  >
+                    <Text
+                      style={[
+                        styles.modeChipText,
+                        paymentMode === m && { color: '#fff' },
+                      ]}
+                    >
+                      {m}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            )}
+
+            <Text style={styles.label}>Note / Particulars (Optional)</Text>
+            <TextInput
+              value={note}
+              onChangeText={setNote}
+              placeholder="e.g. Credit purchase items"
+              style={styles.noteInput}
+            />
+
+            <View style={styles.summaryCard}>
+              <View style={styles.summaryRow}>
+                <Text style={styles.summaryLabel}>Quick Bill</Text>
+                <Text style={styles.summaryVal}>{formatINR(amountPaise)}</Text>
+              </View>
+              <View style={styles.summaryRow}>
+                <Text style={styles.summaryLabel}>Paid Now</Text>
+                <Text style={[styles.summaryVal, { color: theme.colors.success }]}>
+                  {formatINR(paidPaise)}
+                </Text>
+              </View>
+              <View style={[styles.summaryRow, styles.summaryRowDue]}>
+                <Text style={styles.dueLabel}>Balance</Text>
+                <Text style={styles.dueVal}>{formatINR(balancePaise)}</Text>
+              </View>
+            </View>
+
+            <View style={styles.footerRow}>
+              <TouchableOpacity onPress={onClose} style={styles.cancelBtn}>
+                <Text style={styles.cancelBtnText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => createPayLaterMutation.mutate()}
+                disabled={amountPaise <= 0 || createPayLaterMutation.isPending}
+                style={[
+                  styles.saveBtn,
+                  (amountPaise <= 0 || createPayLaterMutation.isPending) && { opacity: 0.55 },
+                ]}
+              >
+                {createPayLaterMutation.isPending ? (
+                  <ActivityIndicator size="small" color="#fff" />
+                ) : (
+                  <Text style={styles.saveBtnText}>Save</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </ScrollView>
         </View>
       </View>
     </Modal>
@@ -246,6 +284,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
+    marginBottom: 4,
   },
   titleWrap: {
     flexDirection: 'row',
@@ -294,6 +333,28 @@ const styles = StyleSheet.create({
     color: theme.colors.text,
     paddingVertical: 10,
   },
+  paidInputWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: theme.colors.borderMuted,
+    borderRadius: 10,
+    paddingHorizontal: 11,
+    backgroundColor: '#fff',
+  },
+  paidPrefix: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: theme.colors.textMuted,
+    marginRight: 5,
+  },
+  paidInput: {
+    flex: 1,
+    fontSize: 16,
+    fontWeight: '800',
+    color: theme.colors.text,
+    paddingVertical: 9,
+  },
   presetRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -316,6 +377,19 @@ const styles = StyleSheet.create({
     backgroundColor: '#f3f4f6',
   },
   clearChipText: { fontSize: 11, fontWeight: '700', color: theme.colors.textMuted },
+  modeChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    backgroundColor: '#fff',
+  },
+  modeChipActive: {
+    backgroundColor: theme.colors.primary,
+    borderColor: theme.colors.primary,
+  },
+  modeChipText: { fontSize: 11, fontWeight: '700', color: theme.colors.text },
   noteInput: {
     borderWidth: 1,
     borderColor: theme.colors.borderMuted,
@@ -332,19 +406,19 @@ const styles = StyleSheet.create({
     backgroundColor: '#fef2f2',
     borderWidth: 1,
     borderColor: theme.colors.border,
-    gap: 4,
+    gap: 5,
   },
   summaryRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   summaryRowDue: {
     borderTopWidth: 1,
     borderTopColor: '#fecaca',
-    paddingTop: 5,
+    paddingTop: 6,
     marginTop: 2,
   },
-  summaryLabel: { fontSize: 11, fontWeight: '600', color: theme.colors.textMuted },
-  summaryVal: { fontSize: 12, fontWeight: '800', color: theme.colors.text },
-  dueLabel: { fontSize: 12, fontWeight: '800', color: theme.colors.danger },
-  dueVal: { fontSize: 13, fontWeight: '900', color: theme.colors.danger },
+  summaryLabel: { fontSize: 12, fontWeight: '600', color: theme.colors.textMuted },
+  summaryVal: { fontSize: 13, fontWeight: '800', color: theme.colors.text },
+  dueLabel: { fontSize: 13, fontWeight: '900', color: theme.colors.danger },
+  dueVal: { fontSize: 14, fontWeight: '900', color: theme.colors.danger },
   footerRow: { flexDirection: 'row', gap: 10, marginTop: 14 },
   cancelBtn: {
     flex: 0.4,
