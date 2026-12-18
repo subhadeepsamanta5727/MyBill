@@ -14,14 +14,17 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery } from '@tanstack/react-query';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
-import { Pencil, Share2 } from 'lucide-react-native';
+import { IndianRupee, Pencil, Receipt, Share2 } from 'lucide-react-native';
 import { apiFetch } from '../api/client';
 import { DateFilterBar } from '../components/DateFilterBar';
+import { InvoiceDetailModal } from '../components/InvoiceDetailModal';
 import { PaginatorBar } from '../components/PaginatorBar';
 import { PartyFormModal } from '../components/PartyFormModal';
+import { PartyQuickPayModal } from '../components/PartyQuickPayModal';
+import { PayLaterBillModal } from '../components/PayLaterBillModal';
 import { formatINR, getStateName } from '../shared';
 import { theme } from '../theme';
-import type { BusinessProfileDto, PartyLedgerResponse, PartyRecord } from '../types/api';
+import type { BusinessProfileDto, InvoiceRecord, PartyLedgerResponse, PartyRecord } from '../types/api';
 import {
   buildDateQueryString,
   formatShortDate,
@@ -133,6 +136,9 @@ export function PartyLedgerScreen() {
   const initialParty = route.params?.party as PartyRecord;
   const [partyState, setPartyState] = useState<PartyRecord>(initialParty);
   const [editOpen, setEditOpen] = useState(false);
+  const [quickPayOpen, setQuickPayOpen] = useState(false);
+  const [payLaterOpen, setPayLaterOpen] = useState(false);
+  const [previewInvoice, setPreviewInvoice] = useState<InvoiceRecord | null>(null);
   const [datePreset, setDatePreset] = useState<DateFilterPreset>('ALL');
   const [page, setPage] = useState(1);
 
@@ -153,6 +159,22 @@ export function PartyLedgerScreen() {
   const rows = ledgerQuery.data?.ledger ?? [];
   const pageSize = 25;
   const paged = rows.slice((page - 1) * pageSize, page * pageSize);
+
+  const isWalkInParty = Boolean(party.isWalkIn || /walk[\s-]*in/i.test(party.name));
+  const isSupplierOnly = party.type === 'SUPPLIER';
+  const liveClosingBalancePaise =
+    summary?.closingBalancePaise ?? party.currentBalancePaise ?? 0;
+
+  function handleOpenPayLater() {
+    if (isWalkInParty) {
+      Alert.alert(
+        'Customer Required',
+        'Walk-in Cash Customer cannot hold a credit balance. Open a named customer from the Customers list to create a PayLater Bill.'
+      );
+      return;
+    }
+    setPayLaterOpen(true);
+  }
 
   async function handleSharePdf() {
     if (!ledgerQuery.data) return;
@@ -342,6 +364,37 @@ export function PartyLedgerScreen() {
           </View>
 
           <PaginatorBar page={page} totalItems={rows.length} pageSize={pageSize} onPageChange={setPage} />
+
+          {/* Quick Actions Under Ledger List */}
+          <View style={styles.ledgerActionRow}>
+            <TouchableOpacity
+              onPress={() => setQuickPayOpen(true)}
+              activeOpacity={0.85}
+              style={[styles.actionBtn, styles.quickPayBtn]}
+            >
+              <View style={styles.actionBtnTop}>
+                <IndianRupee size={16} color="#fff" />
+                <Text style={styles.actionBtnTitle}>Quick Pay</Text>
+              </View>
+              <Text style={styles.actionBtnSub}>
+                {isSupplierOnly ? 'Payment Out' : 'Payment In'}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={handleOpenPayLater}
+              activeOpacity={0.85}
+              style={[styles.actionBtn, styles.payLaterBtn]}
+            >
+              <View style={styles.actionBtnTop}>
+                <Receipt size={16} color="#fff" />
+                <Text style={styles.actionBtnTitle}>PayLater Bill</Text>
+              </View>
+              <Text style={styles.actionBtnSub}>
+                {isSupplierOnly ? 'Credit Purchase' : 'Quick Bill = Balance'}
+              </Text>
+            </TouchableOpacity>
+          </View>
         </>
       )}
 
@@ -350,6 +403,42 @@ export function PartyLedgerScreen() {
         party={party}
         onClose={() => setEditOpen(false)}
         onSaved={(updated) => setPartyState(updated)}
+      />
+
+      <PartyQuickPayModal
+        visible={quickPayOpen}
+        party={{ ...party, currentBalancePaise: liveClosingBalancePaise }}
+        profile={profileQuery.data}
+        defaultDirection={isSupplierOnly ? 'OUT' : 'IN'}
+        onClose={() => setQuickPayOpen(false)}
+      />
+
+      <PayLaterBillModal
+        visible={payLaterOpen}
+        party={party}
+        currentBalancePaise={liveClosingBalancePaise}
+        onClose={() => setPayLaterOpen(false)}
+        onSaved={(created) => {
+          Alert.alert(
+            'PayLater Bill Saved',
+            `${created.invoiceNumber} created for ${party.name} with ${formatINR(created.balanceDuePaise)} due balance.`,
+            [
+              { text: 'OK', style: 'cancel' },
+              {
+                text: 'View / Print Bill',
+                onPress: () => setPreviewInvoice(created),
+              },
+            ]
+          );
+        }}
+      />
+
+      <InvoiceDetailModal
+        visible={Boolean(previewInvoice)}
+        invoice={previewInvoice}
+        profile={profileQuery.data}
+        onClose={() => setPreviewInvoice(null)}
+        onInvoiceUpdated={(updated) => setPreviewInvoice(updated)}
       />
     </ScrollView>
   );
@@ -481,4 +570,40 @@ const styles = StyleSheet.create({
   closingFooterNum: { fontWeight: '900' },
   closingFooterBal: { fontWeight: '900', color: theme.colors.primary },
   emptyText: { padding: 24, textAlign: 'center', fontSize: 13, color: theme.colors.textMuted },
+  ledgerActionRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 4,
+  },
+  actionBtn: {
+    flex: 1,
+    borderRadius: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    elevation: 2,
+  },
+  quickPayBtn: {
+    backgroundColor: '#047857',
+  },
+  payLaterBtn: {
+    backgroundColor: theme.colors.primary,
+  },
+  actionBtnTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  actionBtnTitle: {
+    color: '#fff',
+    fontSize: 14,
+    fontWeight: '900',
+  },
+  actionBtnSub: {
+    color: 'rgba(255,255,255,0.88)',
+    fontSize: 11,
+    fontWeight: '700',
+    marginTop: 2,
+  },
 });

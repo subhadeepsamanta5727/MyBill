@@ -1,8 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
-  Modal,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -11,50 +9,28 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
-import { useMutation, useQuery } from '@tanstack/react-query';
-import { Check, IndianRupee, Plus, QrCode, X } from 'lucide-react-native';
-import { apiFetch, queryClient } from '../api/client';
+import { useQuery } from '@tanstack/react-query';
+import { Check, IndianRupee, Plus } from 'lucide-react-native';
+import { apiFetch } from '../api/client';
 import { PaginatorBar } from '../components/PaginatorBar';
 import { PartyFormModal } from '../components/PartyFormModal';
-import {
-  ProofImagePicker,
-  needsMobilePaymentProof,
-  uploadMobileProofPhoto,
-  type CompressedMobilePhoto,
-} from '../components/ProofImagePicker';
-import { UpiQrPopup } from '../components/UpiQrPopup';
-import { formatINR, getStateName, paiseToRupeesInput, rupeesToPaise } from '../shared';
+import { PartyQuickPayModal } from '../components/PartyQuickPayModal';
+import { formatINR, getStateName } from '../shared';
 import { theme } from '../theme';
-import type {
-  BusinessProfileDto,
-  PartyLedgerResponse,
-  PartyRecord,
-  PaymentRecord,
-} from '../types/api';
+import type { BusinessProfileDto, PartyRecord } from '../types/api';
 
 const PARTY_TABS = ['CUSTOMER', 'SUPPLIER', 'ALL'] as const;
-const PAY_MODES = ['UPI', 'CASH', 'BANK_TRANSFER', 'CHEQUE'] as const;
 
 export function PartiesScreen({ showTabHeader = false }: { showTabHeader?: boolean }) {
-  const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState<(typeof PARTY_TABS)[number]>('CUSTOMER');
   const [dueOnly, setDueOnly] = useState(false);
   const [page, setPage] = useState(1);
   const [addOpen, setAddOpen] = useState(false);
-
-  // Quick Pay / Collect Balance modal state
   const [payParty, setPayParty] = useState<PartyRecord | null>(null);
-  const [payAmountText, setPayAmountText] = useState('');
-  const [payDiscountText, setPayDiscountText] = useState('');
-  const [payMode, setPayMode] = useState<(typeof PAY_MODES)[number]>('CASH');
-  const [payRef, setPayRef] = useState('');
-  const [payNotes, setPayNotes] = useState('');
-  const [upiQrOpen, setUpiQrOpen] = useState(false);
-  const [proofPhoto, setProofPhoto] = useState<CompressedMobilePhoto | null>(null);
 
   const partiesQuery = useQuery({
     queryKey: ['parties-all'],
@@ -64,93 +40,6 @@ export function PartiesScreen({ showTabHeader = false }: { showTabHeader?: boole
   const profileQuery = useQuery({
     queryKey: ['business-profile'],
     queryFn: () => apiFetch<BusinessProfileDto>('/api/business-profile'),
-  });
-
-  const payLedgerQuery = useQuery({
-    queryKey: ['party-ledger', payParty?._id],
-    enabled: Boolean(payParty),
-    queryFn: () => apiFetch<PartyLedgerResponse>(`/api/parties/${payParty!._id}/ledger`),
-  });
-
-  const payDirection: 'IN' | 'OUT' = (payParty?.currentBalancePaise ?? 0) >= 0 ? 'IN' : 'OUT';
-
-  function openPayModal(party: PartyRecord) {
-    setPayParty(party);
-    setPayAmountText(paiseToRupeesInput(Math.abs(party.currentBalancePaise)));
-    setPayDiscountText('');
-    setPayMode('CASH');
-    setPayRef('');
-    setPayNotes('');
-    setProofPhoto(null);
-    setUpiQrOpen(false);
-  }
-
-  const recordPaymentMutation = useMutation({
-    mutationFn: async () => {
-      if (!payParty) throw new Error('No party selected');
-      const amountPaise = Math.max(0, rupeesToPaise(payAmountText || '0'));
-      const discountPaise = Math.max(0, rupeesToPaise(payDiscountText || '0'));
-      const totalSettledPaise = amountPaise + discountPaise;
-      if (totalSettledPaise <= 0) {
-        throw new Error('Enter a valid amount or discount');
-      }
-
-      // Auto-allocate FIFO against open invoices for this party/direction
-      const targetInvType = payDirection === 'IN' ? 'SALE' : 'PURCHASE';
-      const openInvoices = (payLedgerQuery.data?.openInvoices ?? []).filter(
-        (inv) => inv.invoiceType === targetInvType && inv.balanceDuePaise > 0
-      );
-      let remaining = totalSettledPaise;
-      const allocations: { invoiceId: string; allocatedPaise: number }[] = [];
-      for (const inv of openInvoices) {
-        if (remaining <= 0) break;
-        const alloc = Math.min(remaining, inv.balanceDuePaise);
-        if (alloc > 0) {
-          allocations.push({ invoiceId: inv._id, allocatedPaise: alloc });
-          remaining -= alloc;
-        }
-      }
-
-      const proof = needsMobilePaymentProof(payMode)
-        ? await uploadMobileProofPhoto(proofPhoto)
-        : { url: '', publicId: '' };
-
-      return apiFetch<PaymentRecord>('/api/payments', {
-        method: 'POST',
-        body: JSON.stringify({
-          direction: payDirection,
-          partyId: payParty._id,
-          amountPaise,
-          discountPaise,
-          mode: payMode,
-          referenceNo: payRef.trim(),
-          proofImageUrl: proof.url,
-          proofImagePublicId: proof.publicId,
-          notes: payNotes.trim() || `${payDirection === 'IN' ? 'Received' : 'Paid'} via ${payParty.name}`,
-          allocations,
-        }),
-      });
-    },
-    onSuccess: (created) => {
-      const closedName = payParty?.name ?? '';
-      const closedId = payParty?._id;
-      setUpiQrOpen(false);
-      setPayParty(null);
-      Alert.alert(
-        'Payment Recorded',
-        `${created.paymentNumber} (${formatINR(created.amountPaise)}) saved for ${closedName}.`
-      );
-      void queryClient.invalidateQueries({ queryKey: ['parties-all'] });
-      void queryClient.invalidateQueries({ queryKey: ['payments-all'] });
-      void queryClient.invalidateQueries({ queryKey: ['invoices'] });
-      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-      if (closedId) {
-        void queryClient.invalidateQueries({ queryKey: ['party-ledger', closedId] });
-      }
-    },
-    onError: (err) => {
-      Alert.alert('Payment Error', err instanceof Error ? err.message : 'Unable to save payment');
-    },
   });
 
   const filtered = useMemo(() => {
@@ -286,7 +175,7 @@ export function PartiesScreen({ showTabHeader = false }: { showTabHeader?: boole
                     <TouchableOpacity
                       onPress={(e) => {
                         e.stopPropagation();
-                        openPayModal(p);
+                        setPayParty(p);
                       }}
                       style={styles.payBtn}
                     >
@@ -308,155 +197,13 @@ export function PartiesScreen({ showTabHeader = false }: { showTabHeader?: boole
         onClose={() => setAddOpen(false)}
       />
 
-      {/* Quick Pay / Collect Balance Modal */}
-      <Modal
+      <PartyQuickPayModal
         visible={Boolean(payParty)}
-        transparent
-        animationType="slide"
-        onRequestClose={() => {
-          setUpiQrOpen(false);
-          setPayParty(null);
-        }}
-      >
-        <View style={[styles.modalBg, { paddingTop: Math.max(insets.top, 14), paddingBottom: Math.max(insets.bottom, 14) }]}>
-          <View style={[styles.modalCard, { maxHeight: '90%' }]}>
-            <View style={styles.rowBetween}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.modalTitle}>
-                  {payDirection === 'IN' ? 'Collect Payment' : 'Record Vendor Payout'}
-                </Text>
-                <Text style={styles.sub}>
-                  {payParty?.name} • Balance:{' '}
-                  {payParty ? formatINR(Math.abs(payParty.currentBalancePaise)) : '₹0.00'}
-                </Text>
-              </View>
-              <TouchableOpacity
-                onPress={() => {
-                  setUpiQrOpen(false);
-                  setPayParty(null);
-                }}
-              >
-                <X size={20} color={theme.colors.text} />
-              </TouchableOpacity>
-            </View>
-
-            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-              <View style={[styles.rowGap, { marginTop: 10 }]}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.label}>Amount (₹)</Text>
-                  <TextInput
-                    value={payAmountText}
-                    onChangeText={setPayAmountText}
-                    keyboardType="decimal-pad"
-                    placeholder="0.00"
-                    style={styles.input}
-                  />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.label}>Discount (₹)</Text>
-                  <TextInput
-                    value={payDiscountText}
-                    onChangeText={setPayDiscountText}
-                    keyboardType="decimal-pad"
-                    placeholder="0.00"
-                    style={styles.input}
-                  />
-                </View>
-              </View>
-
-              <View style={[styles.rowBetween, { marginTop: 10, marginBottom: 4 }]}>
-                <Text style={[styles.label, { marginTop: 0, marginBottom: 0 }]}>Mode</Text>
-                {payDirection === 'IN' && payMode === 'UPI' && (
-                  <TouchableOpacity onPress={() => setUpiQrOpen(true)} style={styles.showQrPill}>
-                    <QrCode size={13} color={theme.colors.primary} />
-                    <Text style={styles.showQrText}>Show QR</Text>
-                  </TouchableOpacity>
-                )}
-              </View>
-              <View style={[styles.rowGap, { flexWrap: 'wrap' }]}>
-                {PAY_MODES.map((m) => (
-                  <TouchableOpacity
-                    key={m}
-                    onPress={() => {
-                      setPayMode(m);
-                      if (m === 'UPI' && payDirection === 'IN') {
-                        setUpiQrOpen(true);
-                      }
-                    }}
-                    style={[styles.chip, payMode === m && styles.chipActive]}
-                  >
-                    <Text style={[styles.chipText, payMode === m && { color: '#fff' }]}>{m}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-
-              <Text style={styles.label}>Reference No. (Optional)</Text>
-              <TextInput
-                value={payRef}
-                onChangeText={setPayRef}
-                placeholder="UTR / Bank Ref / Cheque No"
-                style={styles.input}
-              />
-
-              {needsMobilePaymentProof(payMode) && (
-                <ProofImagePicker
-                  value={proofPhoto}
-                  onChange={setProofPhoto}
-                  label={
-                    payMode === 'CHEQUE'
-                      ? 'Cheque Photo (Optional)'
-                      : 'Bank Transfer Proof (Optional)'
-                  }
-                />
-              )}
-
-              <Text style={styles.label}>Notes</Text>
-              <TextInput
-                value={payNotes}
-                onChangeText={setPayNotes}
-                placeholder="Optional note"
-                style={styles.input}
-              />
-
-              <TouchableOpacity
-                onPress={() => recordPaymentMutation.mutate()}
-                disabled={recordPaymentMutation.isPending}
-                style={[styles.saveBtn, recordPaymentMutation.isPending && { opacity: 0.6 }]}
-              >
-                <Text style={styles.saveBtnText}>
-                  {recordPaymentMutation.isPending
-                    ? 'Saving...'
-                    : payDirection === 'IN'
-                      ? 'Save Receipt'
-                      : 'Save Payout'}
-                </Text>
-              </TouchableOpacity>
-            </ScrollView>
-          </View>
-
-          <UpiQrPopup
-            asModal={false}
-            visible={upiQrOpen && payDirection === 'IN'}
-            onClose={() => setUpiQrOpen(false)}
-            upiId={profileQuery.data?.upiId}
-            payeeName={profileQuery.data?.upiPayeeName}
-            tradeName={profileQuery.data?.tradeName}
-            amountPaise={rupeesToPaise(payAmountText || '0')}
-            referenceLabel="PARTY-PAY"
-            note={payNotes || `Payment from ${payParty?.name ?? ''}`}
-            onConfirm={
-              rupeesToPaise(payAmountText || '0') > 0
-                ? () => {
-                    setUpiQrOpen(false);
-                    recordPaymentMutation.mutate();
-                  }
-                : undefined
-            }
-            confirmLabel="Done • Save Payment"
-            confirmBusy={recordPaymentMutation.isPending}
-          />
-        </View>
-      </Modal>
+        party={payParty}
+        profile={profileQuery.data}
+        defaultDirection={(payParty?.currentBalancePaise ?? 0) >= 0 ? 'IN' : 'OUT'}
+        onClose={() => setPayParty(null)}
+      />
     </View>
   );
 
@@ -535,39 +282,6 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   payBtnText: { color: '#fff', fontSize: 11, fontWeight: '800' },
-  modalBg: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', padding: 14 },
-  modalCard: { backgroundColor: '#fff', borderRadius: 16, padding: 16 },
-  modalTitle: { fontSize: 16, fontWeight: '800', color: theme.colors.text },
-  label: { fontSize: 12, fontWeight: '700', color: theme.colors.text, marginTop: 10, marginBottom: 4 },
-  input: {
-    borderWidth: 1,
-    borderColor: theme.colors.borderMuted,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    fontSize: 13,
-    color: theme.colors.text,
-  },
-  saveBtn: {
-    marginTop: 14,
-    backgroundColor: theme.colors.primary,
-    paddingVertical: 12,
-    borderRadius: 10,
-    alignItems: 'center',
-  },
-  saveBtnText: { color: '#fff', fontWeight: '800', fontSize: 14 },
-  showQrPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: theme.colors.primary,
-    backgroundColor: theme.colors.primarySoft,
-  },
-  showQrText: { fontSize: 11, fontWeight: '800', color: theme.colors.primary },
   dueFilterBtn: {
     flexDirection: 'row',
     alignItems: 'center',
