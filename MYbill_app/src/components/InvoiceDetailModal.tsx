@@ -14,7 +14,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useMutation } from '@tanstack/react-query';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
-import QRCode from 'react-native-qrcode-svg';
 import { MessageCircle, Printer, QrCode, Share2, X } from 'lucide-react-native';
 import { apiFetch, queryClient } from '../api/client';
 import { buildUpiUri, formatINR, type PrintFormat } from '../shared';
@@ -22,6 +21,7 @@ import { theme } from '../theme';
 import type { BusinessProfileDto, InvoiceRecord } from '../types/api';
 import { formatShortDate } from '../utils/datePresets';
 import { buildInvoicePrintDocument } from '../utils/invoicePrintHtml';
+import { InvoicePreviewCard } from './InvoicePreviewCard';
 import { UpiQrPopup } from './UpiQrPopup';
 
 interface Props {
@@ -98,21 +98,6 @@ export function InvoiceDetailModal({
     invoice.invoiceType === 'SALE' &&
     invoice.paymentStatus !== 'PAID' &&
     invoice.balanceDuePaise > 0;
-
-  const showUpiQr =
-    canCollectUpi &&
-    Boolean(profile?.upiId) &&
-    (profile?.showQrOnPrint ?? true) &&
-    invoice.grandTotalPaise > 0;
-
-  const upiUri = showUpiQr
-    ? buildUpiUri({
-        upiId: profile!.upiId,
-        payeeName: profile?.upiPayeeName || profile?.tradeName || 'MyBill',
-        amountPaise: invoice.balanceDuePaise > 0 ? invoice.balanceDuePaise : invoice.grandTotalPaise,
-        invoiceNumber: invoice.invoiceNumber,
-      })
-    : '';
 
   const accent = profile?.invoiceColor ?? theme.colors.primary;
 
@@ -199,9 +184,11 @@ export function InvoiceDetailModal({
         <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
           <View style={[styles.header, { borderBottomColor: accent }]}>
             <View>
-              <Text style={[styles.docTitle, { color: accent }]}>{invoice.invoiceNumber}</Text>
+              <Text style={[styles.docTitle, { color: accent }]}>
+                Print Preview — {invoice.invoiceNumber}
+              </Text>
               <Text style={styles.docSub}>
-                {invoice.invoiceType} • {formatShortDate(invoice.invoiceDate)}
+                {invoice.invoiceType} • {formatShortDate(invoice.invoiceDate)} • {invoice.paymentStatus}
               </Text>
             </View>
             <TouchableOpacity
@@ -215,150 +202,7 @@ export function InvoiceDetailModal({
             </TouchableOpacity>
           </View>
 
-          <ScrollView style={styles.body} showsVerticalScrollIndicator={false}>
-            <View style={styles.partyBox}>
-              <Text style={styles.partyName}>{invoice.customerSnapshot.name}</Text>
-              {Boolean(invoice.challanNumber) && (
-                <Text style={styles.metaText}>Challan No: {invoice.challanNumber}</Text>
-              )}
-              <Text style={styles.metaText}>
-                Status: {invoice.paymentStatus} • Mode: {invoice.paymentMode}
-              </Text>
-            </View>
-
-            <View style={styles.section}>
-              <Text style={styles.sectionTitle}>Items ({invoice.lines.length})</Text>
-              {invoice.lines.map((line, i) => (
-                <View key={`${line.itemId}-${i}`} style={styles.lineRow}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.lineName}>{line.itemName}</Text>
-                    {Boolean(line.serialNumber) && (
-                      <Text style={styles.serialBold}>S/N: {line.serialNumber}</Text>
-                    )}
-                    <Text style={styles.lineSub}>
-                      {invoice.isQuickSale
-                        ? `${line.enteredQty} × ${formatINR(line.unitPricePaise)}`
-                        : `${line.enteredQty} ${line.unitLabel} × ${formatINR(line.unitPricePaise)}`}
-                      {invoice.gstEnabled !== false && line.gstRate > 0 ? ` • GST ${line.gstRate}%` : ''}
-                    </Text>
-                  </View>
-                  <Text style={styles.lineAmt}>{formatINR(line.lineTotalPaise)}</Text>
-                </View>
-              ))}
-            </View>
-
-            <View style={styles.summaryBox}>
-              {invoice.gstEnabled !== false && !invoice.isQuickSale && (
-                <>
-                  <View style={styles.sumRow}>
-                    <Text style={styles.sumLabel}>Taxable</Text>
-                    <Text style={styles.sumVal}>{formatINR(invoice.subTotalTaxablePaise)}</Text>
-                  </View>
-                  {invoice.isIntraState ? (
-                    <>
-                      <View style={styles.sumRow}>
-                        <Text style={styles.sumLabel}>CGST</Text>
-                        <Text style={styles.sumVal}>{formatINR(invoice.totalCgstPaise)}</Text>
-                      </View>
-                      <View style={styles.sumRow}>
-                        <Text style={styles.sumLabel}>SGST</Text>
-                        <Text style={styles.sumVal}>{formatINR(invoice.totalSgstPaise)}</Text>
-                      </View>
-                    </>
-                  ) : (
-                    <View style={styles.sumRow}>
-                      <Text style={styles.sumLabel}>IGST</Text>
-                      <Text style={styles.sumVal}>{formatINR(invoice.totalIgstPaise)}</Text>
-                    </View>
-                  )}
-                </>
-              )}
-              {invoice.billDiscountPaise > 0 && (
-                <View style={styles.sumRow}>
-                  <Text style={styles.sumLabel}>Discount</Text>
-                  <Text style={styles.sumVal}>-{formatINR(invoice.billDiscountPaise)}</Text>
-                </View>
-              )}
-              {invoice.shippingPaise > 0 && (
-                <View style={styles.sumRow}>
-                  <Text style={styles.sumLabel}>
-                    {invoice.shippingLabel || 'Shipping Charges'}
-                  </Text>
-                  <Text style={styles.sumVal}>+{formatINR(invoice.shippingPaise)}</Text>
-                </View>
-              )}
-              {(invoice.extraCharges ?? []).length > 0
-                ? (invoice.extraCharges ?? []).map((c, idx) => (
-                    <View key={`${c.label}-${idx}`} style={styles.sumRow}>
-                      <Text style={styles.sumLabel}>{c.label}</Text>
-                      <Text style={styles.sumVal}>+{formatINR(c.amountPaise)}</Text>
-                    </View>
-                  ))
-                : invoice.otherChargesPaise > 0 && (
-                    <View style={styles.sumRow}>
-                      <Text style={styles.sumLabel}>Other Charges</Text>
-                      <Text style={styles.sumVal}>+{formatINR(invoice.otherChargesPaise)}</Text>
-                    </View>
-                  )}
-              <View style={[styles.sumRow, styles.grandRow]}>
-                <Text style={[styles.grandLabel, { color: accent }]}>Grand Total</Text>
-                <Text style={[styles.grandVal, { color: accent }]}>
-                  {formatINR(invoice.grandTotalPaise)}
-                </Text>
-              </View>
-              <View style={styles.sumRow}>
-                <Text style={styles.sumLabel}>Paid</Text>
-                <Text style={[styles.sumVal, { color: theme.colors.success }]}>
-                  {formatINR(invoice.paidPaise)}
-                </Text>
-              </View>
-              <View style={styles.sumRow}>
-                <Text style={styles.sumLabel}>Balance Due</Text>
-                <Text
-                  style={[
-                    styles.sumVal,
-                    { color: invoice.balanceDuePaise > 0 ? theme.colors.danger : theme.colors.text },
-                  ]}
-                >
-                  {formatINR(invoice.balanceDuePaise)}
-                </Text>
-              </View>
-            </View>
-
-            {invoice.billImageUrl ? (
-              <View style={styles.photoBox}>
-                <Text style={styles.sectionTitle}>Supplier Bill Photo</Text>
-                <Image
-                  source={{ uri: invoice.billImageUrl }}
-                  style={styles.billPhoto}
-                  resizeMode="contain"
-                />
-              </View>
-            ) : null}
-
-            {showUpiQr && upiUri ? (
-              <TouchableOpacity
-                onPress={() => setCollectQrOpen(true)}
-                activeOpacity={0.85}
-                style={styles.qrBox}
-              >
-                <QRCode value={upiUri} size={132} />
-                <Text style={styles.qrTitle}>Scan to Pay via UPI (Tap to Collect)</Text>
-                <Text style={styles.qrSub}>{profile?.upiId}</Text>
-              </TouchableOpacity>
-            ) : canCollectUpi ? (
-              <TouchableOpacity
-                onPress={() => setCollectQrOpen(true)}
-                style={[styles.qrBox, { borderStyle: 'dashed' }]}
-              >
-                <QrCode size={22} color={theme.colors.primary} />
-                <Text style={styles.qrTitle}>Collect Balance via UPI QR</Text>
-              </TouchableOpacity>
-            ) : null}
-          </ScrollView>
-
           <View style={styles.formatBar}>
-            <Text style={styles.formatLabel}>PDF / Print Format:</Text>
             <View style={styles.formatToggle}>
               {(['A4', 'THERMAL'] as const).map((fmt) => {
                 const active = printFormat === fmt;
@@ -378,7 +222,57 @@ export function InvoiceDetailModal({
                 );
               })}
             </View>
+            <View
+              style={[
+                styles.statusBadge,
+                {
+                  backgroundColor:
+                    invoice.paymentStatus === 'PAID'
+                      ? '#d1fae5'
+                      : invoice.paymentStatus === 'PARTIAL'
+                        ? '#fef3c7'
+                        : '#fee2e2',
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.statusBadgeText,
+                  {
+                    color:
+                      invoice.paymentStatus === 'PAID'
+                        ? '#065f46'
+                        : invoice.paymentStatus === 'PARTIAL'
+                          ? '#92400e'
+                          : '#b91c1c',
+                  },
+                ]}
+              >
+                {invoice.paymentStatus}
+              </Text>
+            </View>
           </View>
+
+          <ScrollView style={styles.body} showsVerticalScrollIndicator={false}>
+            <InvoicePreviewCard
+              invoice={invoice}
+              profile={profile}
+              format={printFormat}
+              canCollectUpi={canCollectUpi}
+              onPressCollectUpi={() => setCollectQrOpen(true)}
+            />
+
+            {invoice.billImageUrl ? (
+              <View style={styles.photoBox}>
+                <Text style={styles.sectionTitle}>Supplier Bill Photo</Text>
+                <Image
+                  source={{ uri: invoice.billImageUrl }}
+                  style={styles.billPhoto}
+                  resizeMode="contain"
+                />
+              </View>
+            ) : null}
+          </ScrollView>
 
           <View style={styles.actions}>
             {canCollectUpi && (
@@ -452,61 +346,16 @@ const styles = StyleSheet.create({
   docTitle: { fontSize: 18, fontWeight: '800' },
   docSub: { fontSize: 12, color: theme.colors.textMuted, marginTop: 2 },
   closeBtn: { padding: 6, borderRadius: 999, backgroundColor: '#f3f4f6' },
-  body: { paddingHorizontal: 16, paddingTop: 12 },
-  partyBox: {
-    backgroundColor: theme.colors.primarySoft,
-    padding: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-  },
-  partyName: { fontSize: 15, fontWeight: '700', color: theme.colors.text },
-  metaText: { fontSize: 12, color: theme.colors.textMuted, marginTop: 3 },
-  section: { marginTop: 14 },
+  body: { padding: 12, backgroundColor: '#f5f5f5' },
   sectionTitle: { fontSize: 13, fontWeight: '700', color: theme.colors.textMuted, marginBottom: 6 },
-  lineRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: '#f3f4f6',
-  },
-  lineName: { fontSize: 14, fontWeight: '600', color: theme.colors.text },
-  serialBold: { fontSize: 12, fontWeight: '800', color: theme.colors.text, marginTop: 2 },
-  lineSub: { fontSize: 12, color: theme.colors.textMuted, marginTop: 2 },
-  lineAmt: { fontSize: 14, fontWeight: '700', color: theme.colors.text },
-  summaryBox: {
-    marginTop: 14,
-    padding: 12,
-    borderRadius: 12,
-    backgroundColor: '#f9fafb',
-    gap: 6,
-  },
-  sumRow: { flexDirection: 'row', justifyContent: 'space-between' },
-  sumLabel: { fontSize: 13, color: theme.colors.textMuted },
-  sumVal: { fontSize: 13, fontWeight: '700', color: theme.colors.text },
-  grandRow: { borderTopWidth: 1, borderTopColor: '#e5e7eb', paddingTop: 8, marginTop: 4 },
-  grandLabel: { fontSize: 15, fontWeight: '800' },
-  grandVal: { fontSize: 16, fontWeight: '800' },
-  qrBox: {
-    alignItems: 'center',
-    marginTop: 14,
-    marginBottom: 8,
-    padding: 14,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    backgroundColor: '#fff',
-  },
-  qrTitle: { fontSize: 13, fontWeight: '700', color: theme.colors.text, marginTop: 8 },
-  qrSub: { fontSize: 12, color: theme.colors.textMuted },
   photoBox: {
-    marginTop: 14,
+    marginTop: 12,
+    marginBottom: 8,
     padding: 10,
     borderRadius: 12,
     borderWidth: 1,
     borderColor: theme.colors.border,
-    backgroundColor: '#f9fafb',
+    backgroundColor: '#fff',
   },
   billPhoto: {
     width: '100%',
@@ -518,20 +367,24 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingTop: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    backgroundColor: '#fef2f2',
+    borderBottomWidth: 1,
+    borderBottomColor: '#fee2e2',
   },
-  formatLabel: { fontSize: 12, fontWeight: '700', color: theme.colors.textMuted },
   formatToggle: { flexDirection: 'row', gap: 6 },
   formatPill: {
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-    borderRadius: 999,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 8,
     borderWidth: 1,
     borderColor: theme.colors.borderMuted,
     backgroundColor: '#fff',
   },
   formatPillText: { fontSize: 11, fontWeight: '800', color: theme.colors.text },
+  statusBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 },
+  statusBadgeText: { fontSize: 10, fontWeight: '800' },
   actions: {
     flexDirection: 'row',
     flexWrap: 'wrap',

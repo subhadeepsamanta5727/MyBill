@@ -31,20 +31,12 @@ function normalizeHexColor(raw?: string): string {
   return raw && /^#[0-9a-fA-F]{6}$/.test(raw.trim()) ? raw.trim() : '#dc2626';
 }
 
-function hexToRgb(hex: string): [number, number, number] {
+function hexToRgba(hex: string, alpha: number): string {
   const clean = normalizeHexColor(hex).slice(1);
-  return [
-    Number.parseInt(clean.slice(0, 2), 16),
-    Number.parseInt(clean.slice(2, 4), 16),
-    Number.parseInt(clean.slice(4, 6), 16),
-  ];
-}
-
-function mixWithWhite(rgb: [number, number, number], whiteWeight: number): string {
-  const r = Math.round(rgb[0] * (1 - whiteWeight) + 255 * whiteWeight);
-  const g = Math.round(rgb[1] * (1 - whiteWeight) + 255 * whiteWeight);
-  const b = Math.round(rgb[2] * (1 - whiteWeight) + 255 * whiteWeight);
-  return `rgb(${r}, ${g}, ${b})`;
+  const r = Number.parseInt(clean.slice(0, 2), 16);
+  const g = Number.parseInt(clean.slice(2, 4), 16);
+  const b = Number.parseInt(clean.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
 function formatDateTime(iso: string): string {
@@ -86,14 +78,9 @@ export function buildInvoicePrintDocument(
   formatOverride?: PrintFormat
 ): InvoicePrintPayload {
   const format: PrintFormat = formatOverride ?? profile?.defaultPrintFormat ?? 'A4';
+  const normalTheme = profile?.normalTheme ?? 'CRIMSON_CLASSIC';
   const thermalTheme = profile?.thermalTheme ?? 'THERMAL_80MM_STD';
   const accent = normalizeHexColor(profile?.invoiceColor);
-  const accentRgb = hexToRgb(accent);
-  const tintFill = mixWithWhite(accentRgb, 0.93);
-  const altRowFill = mixWithWhite(accentRgb, 0.96);
-  const tintBorder = mixWithWhite(accentRgb, 0.72);
-  const tintLine = mixWithWhite(accentRgb, 0.84);
-
   const showLineGst = profile?.showLineGst ?? true;
   const showQrOnPrint = profile?.showQrOnPrint ?? true;
   const showTermsOnPrint = profile?.showTermsOnPrint ?? true;
@@ -102,7 +89,8 @@ export function buildInvoicePrintDocument(
     'Thank you for your business! Goods once sold are subject to store terms.';
 
   const isNonGstBill = invoice.gstEnabled === false;
-  const effectiveShowLineGst = !isNonGstBill && !invoice.isQuickSale && showLineGst;
+  const showTaxBreakdown = !invoice.isQuickSale && !isNonGstBill;
+  const effectiveShowLineGst = showTaxBreakdown && showLineGst;
 
   const seller = {
     tradeName: invoice.sellerSnapshot?.tradeName || profile?.tradeName || 'MyBill',
@@ -326,34 +314,38 @@ export function buildInvoicePrintDocument(
     return { html, width: pageWidthPt, height: estimatedHeight };
   }
 
-  // A4 PDF LAYOUT — matches Web downloadInvoicePdf (web/src/utils/invoicePdf.ts)
-  const sellerMeta = [
-    seller.gstin ? `GSTIN: ${seller.gstin}` : '',
-    seller.phone ? `Ph: ${seller.phone}` : '',
-  ]
-    .filter(Boolean)
-    .join('  |  ');
-
-  const custMeta = [
-    invoice.customerSnapshot.phone ? `Ph: ${invoice.customerSnapshot.phone}` : '',
-    invoice.customerSnapshot.gstin ? `GSTIN: ${invoice.customerSnapshot.gstin}` : '',
-  ]
-    .filter(Boolean)
-    .join('  |  ');
+  // A4 LAYOUT — matches Web InvoicePrintDocument.tsx (CRIMSON_CLASSIC, EXECUTIVE_CLEAN, GST_GRID_PRO)
+  const isCrimson = normalTheme === 'CRIMSON_CLASSIC';
+  const isGrid = normalTheme === 'GST_GRID_PRO';
+  const outerBorder = isGrid ? '2px solid #262626' : isCrimson ? `1px solid ${hexToRgba(accent, 0.3)}` : '1px solid #e5e5e5';
+  const headerBottomBorder = isGrid ? '2px solid #262626' : isCrimson ? `2px solid ${accent}` : '1px solid #d4d4d4';
+  const boxBorder = isGrid ? '1px solid #262626' : isCrimson ? `1px solid ${hexToRgba(accent, 0.2)}` : '1px solid #e5e5e5';
+  const boxBg = isGrid ? '#fafafa' : isCrimson ? hexToRgba(accent, 0.05) : 'rgba(250,250,250,0.6)';
+  const thBg = isCrimson ? accent : isGrid ? '#171717' : '#f5f5f5';
+  const thText = isCrimson || isGrid ? '#ffffff' : '#171717';
+  const thBorder = isGrid ? '#262626' : isCrimson ? accent : '#d4d4d4';
+  const tdBorder = isGrid ? '1px solid #262626' : isCrimson ? '1px solid #e5e5e5' : 'none';
+  const qrSvgA4 = showQr ? buildQrSvgHtml(upiUri, 92) : '';
 
   const tableHeaders = invoice.isQuickSale
     ? `<th>#</th><th>Item</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Amount</th>`
-    : effectiveShowLineGst
-      ? `<th>#</th><th>Item &amp; HSN</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Disc</th><th class="num">GST</th><th class="num">Amount</th>`
-      : `<th>#</th><th>Item &amp; HSN</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Disc</th><th class="num">Amount</th>`;
+    : `
+      <th>#</th>
+      <th>Item &amp; HSN</th>
+      <th class="num">Qty</th>
+      <th class="num">Rate</th>
+      ${showTaxBreakdown ? '<th class="num">Taxable</th>' : ''}
+      ${effectiveShowLineGst ? '<th class="num">GST</th>' : ''}
+      <th class="num">Total</th>
+    `;
 
   const tableRows = invoice.lines
     .map((l, idx) => {
       if (invoice.isQuickSale) {
         return `
           <tr>
-            <td style="text-align:center">${idx + 1}</td>
-            <td><strong>${escapeHtml(l.itemName)}</strong></td>
+            <td class="num" style="text-align:left">${idx + 1}</td>
+            <td class="bold">${escapeHtml(l.itemName)}</td>
             <td class="num">${l.enteredQty}</td>
             <td class="num">${escapeHtml(formatINR(l.unitPricePaise))}</td>
             <td class="num bold">${escapeHtml(formatINR(l.lineTotalPaise))}</td>
@@ -363,20 +355,30 @@ export function buildInvoicePrintDocument(
       const lineTax = l.totalTaxPaise ?? l.cgstPaise + l.sgstPaise + l.igstPaise;
       return `
         <tr>
-          <td style="text-align:center">${idx + 1}</td>
+          <td class="num" style="text-align:left">${idx + 1}</td>
           <td>
             <div class="bold">${escapeHtml(l.itemName)}</div>
             ${l.serialNumber ? `<div class="sn">S/N: ${escapeHtml(l.serialNumber)}</div>` : ''}
-            ${l.hsnCode ? `<div class="sub">HSN: ${escapeHtml(l.hsnCode)}</div>` : ''}
+            <div class="sub">
+              HSN: ${escapeHtml(l.hsnCode || '-')}${
+                effectiveShowLineGst
+                  ? ` • ${l.gstRate}% ${l.taxInclusive ? '(Incl.)' : '(Excl.)'}`
+                  : ''
+              }${lineDisc > 0 ? ` • Disc -${escapeHtml(formatINR(lineDisc))}` : ''}
+            </div>
           </td>
           <td class="num">${l.enteredQty} ${escapeHtml(l.unitLabel)}</td>
           <td class="num">${escapeHtml(formatINR(l.unitPricePaise))}</td>
-          <td class="num">${lineDisc > 0 ? `-${escapeHtml(formatINR(lineDisc))}` : '-'}</td>
+          ${showTaxBreakdown ? `<td class="num">${escapeHtml(formatINR(l.taxableValuePaise))}</td>` : ''}
           ${
             effectiveShowLineGst
               ? `<td class="num">
-                   <div>${l.gstRate}%</div>
-                   <div class="sub">${escapeHtml(formatINR(lineTax))}</div>
+                   <div>${escapeHtml(formatINR(lineTax))}</div>
+                   <div class="sub">${
+                     invoice.isIntraState
+                       ? `C:${escapeHtml(formatINR(l.cgstPaise))} S:${escapeHtml(formatINR(l.sgstPaise))}`
+                       : `I:${escapeHtml(formatINR(l.igstPaise))}`
+                   }</div>
                  </td>`
               : ''
           }
@@ -388,15 +390,15 @@ export function buildInvoicePrintDocument(
   const leftBreakdownHtml =
     invoice.isQuickSale || isNonGstBill
       ? `
-        <div class="row"><span>Total Items</span><span class="num">${invoice.lines.length}</span></div>
+        <div class="row"><span>Total Items</span><span class="num bold">${invoice.lines.length}</span></div>
         ${
           (invoice.billDiscountPaise ?? 0) > 0
-            ? `<div class="row"><span>Total Amount</span><span class="num">${escapeHtml(formatINR(invoice.subTotalTaxablePaise))}</span></div>`
+            ? `<div class="row"><span>Total Amount</span><span class="num bold">${escapeHtml(formatINR(invoice.subTotalTaxablePaise))}</span></div>`
             : ''
         }
       `
       : `
-        <div class="row"><span>Taxable Subtotal</span><span class="num">${escapeHtml(formatINR(invoice.subTotalTaxablePaise))}</span></div>
+        <div class="row"><span>Taxable Value</span><span class="num bold">${escapeHtml(formatINR(invoice.subTotalTaxablePaise))}</span></div>
         ${
           invoice.isIntraState
             ? `<div class="row"><span>CGST</span><span class="num">${escapeHtml(formatINR(invoice.totalCgstPaise))}</span></div>
@@ -410,17 +412,12 @@ export function buildInvoicePrintDocument(
       ? (invoice.extraCharges ?? [])
           .map(
             (c) =>
-              `<div class="row"><span>${escapeHtml(c.label)}</span><span class="num">${escapeHtml(formatINR(c.amountPaise))}</span></div>`
+              `<div class="row"><span>${escapeHtml(c.label)}</span><span class="num">+${escapeHtml(formatINR(c.amountPaise))}</span></div>`
           )
           .join('')
       : (invoice.otherChargesPaise ?? 0) > 0
-        ? `<div class="row"><span>Other Charges</span><span class="num">${escapeHtml(formatINR(invoice.otherChargesPaise ?? 0))}</span></div>`
+        ? `<div class="row"><span>Other Charges</span><span class="num">+${escapeHtml(formatINR(invoice.otherChargesPaise ?? 0))}</span></div>`
         : '';
-
-  const qrSvgA4 = showQr ? buildQrSvgHtml(upiUri, 68) : '';
-
-  const statusColor =
-    invoice.balanceDuePaise > 0 ? '#b91c1c' : '#047857';
 
   const html = `<!DOCTYPE html>
 <html>
@@ -430,170 +427,171 @@ export function buildInvoicePrintDocument(
     <style>
       @page { size: 595pt 842pt; margin: 0; }
       * { box-sizing: border-box; }
-      html, body {
+      body {
         margin: 0;
-        padding: 0;
+        padding: 18px;
         font-family: Arial, Helvetica, sans-serif;
         font-size: 10.5px;
-        color: #262626;
+        color: #171717;
         background: #fff;
       }
-      .header-band {
-        background: ${accent};
-        color: #fff;
-        padding: 16px 28px;
+      .sheet {
+        border: ${outerBorder};
+        padding: 20px;
+        background: #fff;
+      }
+      .head {
         display: flex;
         justify-content: space-between;
         align-items: flex-start;
-        gap: 14px;
+        gap: 12px;
+        padding-bottom: 14px;
+        border-bottom: ${headerBottomBorder};
       }
-      .seller-left { display: flex; align-items: flex-start; gap: 12px; flex: 1; }
-      .logo-badge {
-        width: 48px;
-        height: 48px;
-        background: #fff;
+      .seller-left { display: flex; align-items: flex-start; gap: 10px; flex: 1; }
+      .logo {
+        width: 52px;
+        height: 52px;
+        object-fit: contain;
+        border: 1px solid #e5e5e5;
         border-radius: 6px;
         padding: 3px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
         flex-shrink: 0;
       }
-      .logo { max-width: 100%; max-height: 100%; object-fit: contain; }
-      .brand { font-size: 17px; font-weight: 800; margin: 0; color: #fff; }
-      .hdr-meta { font-size: 10px; margin-top: 3px; color: rgba(255,255,255,0.95); line-height: 1.35; }
-      .doc-right { text-align: right; white-space: nowrap; }
-      .doc-title { font-size: 14.5px; font-weight: 800; letter-spacing: 0.4px; }
-      .content { padding: 16px 28px 24px; }
-      .party-card {
+      .brand { font-size: 18px; font-weight: 800; color: ${isCrimson ? accent : '#171717'}; margin: 0; }
+      .legal { font-size: 10.5px; color: #525252; font-weight: 600; margin-top: 2px; }
+      .meta-sm { font-size: 10px; color: #525252; margin-top: 3px; line-height: 1.35; }
+      .doc-right { text-align: right; }
+      .doc-badge {
+        display: inline-block;
+        padding: 4px 10px;
+        border-radius: ${isGrid ? '0' : '4px'};
+        background: ${isGrid ? '#171717' : accent};
+        color: #fff;
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 0.5px;
+      }
+      .inv-no { font-family: monospace; font-size: 14px; font-weight: 700; margin-top: 6px; color: #171717; }
+      .gst-mode { font-size: 10px; font-weight: 700; color: ${isCrimson ? accent : '#404040'}; margin-top: 3px; }
+      .party-box {
         display: flex;
         justify-content: space-between;
         gap: 14px;
+        margin-top: 14px;
         padding: 10px 12px;
-        background: ${tintFill};
-        border: 1px solid ${tintBorder};
-        border-radius: 6px;
+        background: ${boxBg};
+        border: ${boxBorder};
+        border-radius: ${isGrid ? '0' : '6px'};
       }
-      .cap { font-size: 9px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.4px; color: ${accent}; }
-      .party-name { font-size: 12.5px; font-weight: 700; color: #171717; margin-top: 3px; }
-      .meta-sm { font-size: 10px; color: #404040; margin-top: 3px; line-height: 1.35; }
-      table { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 10px; }
+      .cap { font-size: 9px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; color: ${isCrimson ? accent : '#737373'}; }
+      .party-name { font-size: 12.5px; font-weight: 700; color: #171717; margin-top: 2px; }
+      table { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 10.5px; }
       th {
-        background: ${accent};
-        color: #fff;
-        padding: 6px 7px;
+        background: ${thBg};
+        color: ${thText};
+        padding: 6px;
         text-align: left;
-        border: 1px solid ${accent};
+        border: 1px solid ${thBorder};
+        font-size: 10px;
         font-weight: 700;
       }
       td {
-        padding: 6px 7px;
-        border: 1px solid #e5e5e5;
-        vertical-align: middle;
+        padding: 6px;
+        border: ${tdBorder};
+        border-bottom: 1px solid ${isGrid ? '#262626' : '#e5e5e5'};
+        vertical-align: top;
       }
-      tbody tr:nth-child(even) { background: ${altRowFill}; }
       .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
       .bold { font-weight: 700; }
-      .sn { font-size: 9.5px; font-weight: 700; color: #171717; margin-top: 1px; }
+      .sn { font-size: 9.5px; font-weight: 800; color: #171717; margin-top: 1px; }
       .sub { font-size: 9px; color: #737373; margin-top: 1px; }
       .summary-grid { display: flex; gap: 14px; margin-top: 14px; align-items: stretch; }
+      .left-col { flex: 1.1; display: flex; flex-direction: column; justify-content: space-between; }
       .box {
         flex: 1;
         padding: 10px 12px;
-        border: 1px solid ${tintBorder};
-        border-radius: 6px;
-        background: #fff;
-        display: flex;
-        flex-direction: column;
-        justify-content: space-between;
+        border: ${boxBorder};
+        border-radius: ${isGrid ? '0' : '6px'};
+        background: ${boxBg};
       }
-      .row { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 4px; font-size: 10px; color: #404040; }
-      .words { margin-top: 8px; padding-top: 6px; border-top: 1px solid ${tintLine}; }
-      .words-val { font-size: 10px; font-weight: 700; color: #171717; margin-top: 2px; line-height: 1.35; }
-      .grand-strip {
+      .row { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 4px; font-size: 10.5px; color: #525252; }
+      .disc { color: #047857; font-weight: 600; }
+      .words { margin-top: 8px; padding-top: 6px; border-top: 1px solid #e5e5e5; }
+      .words-val { font-size: 10.5px; font-weight: 700; color: #171717; margin-top: 2px; }
+      .qr-row {
         display: flex;
-        justify-content: space-between;
         align-items: center;
-        background: ${accent};
-        color: #fff;
-        padding: 7px 10px;
-        margin-top: 6px;
-        font-size: 11.5px;
-        font-weight: 800;
-        border-radius: 2px;
-      }
-      .paid-row { display: flex; justify-content: space-between; font-size: 10px; margin-top: 6px; color: #171717; }
-      .notes-line { margin-top: 12px; font-size: 9.5px; color: #404040; }
-      .bottom-row { display: flex; gap: 12px; margin-top: 12px; align-items: stretch; }
-      .sig-box {
-        flex: 1;
+        gap: 10px;
+        margin-top: 10px;
+        padding: 8px;
         border: 1px solid #e5e5e5;
-        height: 68px;
-        padding: 6px;
-        display: flex;
-        flex-direction: column;
-        justify-content: flex-end;
-        align-items: center;
+        border-radius: ${isGrid ? '0' : '6px'};
+        background: #fff;
       }
-      .sig-img { max-height: 40px; max-width: 140px; object-fit: contain; margin-bottom: 3px; }
-      .sig-lbl { font-size: 9px; color: #525252; }
-      .qr-side {
-        width: 84px;
-        text-align: center;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-      }
-      .qr-cap { font-size: 8.5px; color: #525252; margin-top: 3px; }
-      .footer-bar {
-        margin-top: 14px;
-        padding-top: 6px;
-        border-top: 1px solid #efefef;
+      .grand-row {
         display: flex;
         justify-content: space-between;
-        gap: 12px;
-        font-size: 9px;
-        color: #737373;
+        border-top: 1px solid ${isGrid ? '#262626' : hexToRgba(accent, 0.35)};
+        padding-top: 6px;
+        margin-top: 6px;
+        font-size: 13px;
+        font-weight: 800;
+        color: ${isGrid ? '#171717' : accent};
       }
+      .paid-row { display: flex; justify-content: space-between; font-size: 10px; margin-top: 5px; color: #525252; }
+      .footer-sec { margin-top: 18px; border-top: 1px solid #e5e5e5; padding-top: 10px; font-size: 10px; color: #525252; }
+      .sig-grid { display: flex; justify-content: space-between; gap: 20px; margin-top: 14px; align-items: flex-end; }
+      .sig-box { width: 175px; }
+      .sig-img-wrap { height: 42px; display: flex; align-items: flex-end; }
+      .sig-img { max-height: 40px; max-width: 150px; object-fit: contain; }
+      .sig-line { border-top: 1px solid #a3a3a3; padding-top: 3px; font-size: 9.5px; color: #404040; }
     </style>
   </head>
   <body>
-    <div class="header-band">
-      <div class="seller-left">
-        ${
-          seller.logoDataUrl
-            ? `<div class="logo-badge"><img src="${seller.logoDataUrl}" class="logo" /></div>`
-            : ''
-        }
-        <div>
-          <h1 class="brand">${escapeHtml(seller.tradeName || seller.legalName)}</h1>
-          ${sellerMeta ? `<div class="hdr-meta">${escapeHtml(sellerMeta)}</div>` : ''}
-          ${seller.address ? `<div class="hdr-meta">${escapeHtml(seller.address)}</div>` : ''}
+    <div class="sheet">
+      <div class="head">
+        <div class="seller-left">
+          ${seller.logoDataUrl ? `<img src="${seller.logoDataUrl}" class="logo" />` : ''}
+          <div>
+            <h1 class="brand">${escapeHtml(seller.tradeName)}</h1>
+            ${seller.legalName ? `<div class="legal">${escapeHtml(seller.legalName)}</div>` : ''}
+            ${seller.address ? `<div class="meta-sm">${escapeHtml(seller.address)}</div>` : ''}
+            <div class="meta-sm">
+              <strong>GSTIN:</strong> <span style="font-family:monospace">${escapeHtml(seller.gstin || 'UNREGISTERED')}</span>
+              &nbsp;•&nbsp;
+              <strong>State:</strong> ${escapeHtml(seller.stateCode)} (${escapeHtml(getStateName(seller.stateCode))})
+            </div>
+            ${seller.phone ? `<div class="meta-sm">Ph: ${escapeHtml(seller.phone)}</div>` : ''}
+          </div>
+        </div>
+        <div class="doc-right">
+          <div class="doc-badge">${escapeHtml(docTitle)}</div>
+          <div class="inv-no">${escapeHtml(invoice.invoiceNumber)}</div>
+          <div class="meta-sm">Date: ${escapeHtml(formattedDate)}</div>
+          ${invoice.challanNumber ? `<div class="meta-sm">Challan No: <strong>${escapeHtml(invoice.challanNumber)}</strong></div>` : ''}
+          ${
+            !isNonGstBill
+              ? `<div class="gst-mode">${invoice.isIntraState ? 'Intra-State (CGST + SGST)' : 'Inter-State (IGST)'}</div>`
+              : ''
+          }
         </div>
       </div>
-      <div class="doc-right">
-        <div class="doc-title">${escapeHtml(docTitle)}</div>
-        <div class="hdr-meta">No: ${escapeHtml(invoice.invoiceNumber)}</div>
-        <div class="hdr-meta">Date: ${escapeHtml(formattedDate)}</div>
-        ${invoice.challanNumber ? `<div class="hdr-meta">Challan No: ${escapeHtml(invoice.challanNumber)}</div>` : ''}
-      </div>
-    </div>
 
-    <div class="content">
-      <div class="party-card">
+      <div class="party-box">
         <div style="flex:1">
-          <div class="cap">BILL TO / PARTY DETAILS</div>
+          <div class="cap">Bill To</div>
           <div class="party-name">${escapeHtml(invoice.customerSnapshot.name)}</div>
-          ${custMeta ? `<div class="meta-sm">${escapeHtml(custMeta)}</div>` : ''}
           ${invoice.customerSnapshot.address ? `<div class="meta-sm">${escapeHtml(invoice.customerSnapshot.address)}</div>` : ''}
+          <div class="meta-sm">
+            ${invoice.customerSnapshot.phone ? `Ph: ${escapeHtml(invoice.customerSnapshot.phone)}` : ''}
+            ${invoice.customerSnapshot.gstin ? `${invoice.customerSnapshot.phone ? ' &nbsp;|&nbsp; ' : ''}GSTIN: <span style="font-family:monospace">${escapeHtml(invoice.customerSnapshot.gstin)}</span>` : ''}
+          </div>
         </div>
         <div style="text-align:right">
-          <div class="meta-sm" style="margin-top:6px">
-            Place of Supply: ${escapeHtml(invoice.placeOfSupplyStateCode)} - ${escapeHtml(getStateName(invoice.placeOfSupplyStateCode))}
-          </div>
-          <div class="meta-sm">Payment Mode: ${escapeHtml(invoice.paymentMode.replace('_', ' '))}</div>
-          <div class="meta-sm" style="font-weight:700;color:${accent}">Status: ${escapeHtml(invoice.paymentStatus)}</div>
+          <div class="cap">Place of Supply</div>
+          <div style="font-weight:700;margin-top:2px;color:#171717">${escapeHtml(invoice.placeOfSupplyStateCode)} — ${escapeHtml(getStateName(invoice.placeOfSupplyStateCode))}</div>
+          <div class="meta-sm">Payment Status: <strong style="color:#171717">${escapeHtml(invoice.paymentStatus)}</strong> (${escapeHtml(invoice.paymentMode.replace('_', ' '))})</div>
         </div>
       </div>
 
@@ -603,67 +601,70 @@ export function buildInvoicePrintDocument(
       </table>
 
       <div class="summary-grid">
-        <div class="box">
-          <div>${leftBreakdownHtml}</div>
-          <div class="words">
-            <div class="cap">GRAND TOTAL (IN WORDS)</div>
+        <div class="left-col">
+          <div class="words" style="margin-top:0;border-top:none;padding-top:0">
+            <div class="cap">Amount In Words</div>
             <div class="words-val">${escapeHtml(amountInWordsINR(invoice.grandTotalPaise))}</div>
           </div>
+          ${
+            qrSvgA4
+              ? `<div class="qr-row">
+                   ${qrSvgA4}
+                   <div>
+                     <div class="cap">Scan to Pay via UPI</div>
+                     <div class="bold" style="font-size:11.5px;margin-top:2px;color:#171717">${escapeHtml(formatINR(qrAmountPaise))}</div>
+                     <div class="sub">${escapeHtml(seller.upiId)}</div>
+                   </div>
+                 </div>`
+              : ''
+          }
         </div>
 
         <div class="box">
-          <div>
-            ${(invoice.billDiscountPaise ?? 0) > 0 ? `<div class="row"><span>Bill Discount</span><span class="num">-${escapeHtml(formatINR(invoice.billDiscountPaise ?? 0))}</span></div>` : ''}
-            ${(invoice.shippingPaise ?? 0) > 0 ? `<div class="row"><span>${escapeHtml(invoice.shippingLabel || 'Shipping Charges')}</span><span class="num">${escapeHtml(formatINR(invoice.shippingPaise ?? 0))}</span></div>` : ''}
-            ${extraChargesHtmlA4}
-            <div class="row"><span>Round-Off</span><span class="num">${escapeHtml(formatINR(invoice.roundOffPaise ?? 0, true))}</span></div>
+          ${leftBreakdownHtml}
+          ${(invoice.billDiscountPaise ?? 0) > 0 ? `<div class="row disc"><span>Bill Discount</span><span class="num">-${escapeHtml(formatINR(invoice.billDiscountPaise ?? 0))}</span></div>` : ''}
+          ${(invoice.shippingPaise ?? 0) > 0 ? `<div class="row"><span>${escapeHtml(invoice.shippingLabel || 'Shipping Charges')}</span><span class="num">+${escapeHtml(formatINR(invoice.shippingPaise ?? 0))}</span></div>` : ''}
+          ${extraChargesHtmlA4}
+          <div class="row"><span>Round Off</span><span class="num">${escapeHtml(formatINR(invoice.roundOffPaise ?? 0, true))}</span></div>
+          <div class="grand-row">
+            <span>Grand Total</span>
+            <span class="num">${escapeHtml(formatINR(invoice.grandTotalPaise))}</span>
           </div>
-          <div>
-            <div class="grand-strip">
-              <span>GRAND TOTAL</span>
-              <span class="num">${escapeHtml(formatINR(invoice.grandTotalPaise))}</span>
-            </div>
-            ${
-              invoice.invoiceType !== 'ESTIMATE'
-                ? `<div class="paid-row">
-                     <span>${invoice.invoiceType === 'PURCHASE' ? 'Paid' : 'Received'}</span>
-                     <span class="num">${escapeHtml(formatINR(invoice.paidPaise))}</span>
+          ${
+            invoice.invoiceType !== 'ESTIMATE'
+              ? `<div class="paid-row">
+                   <span>Paid / Balance</span>
+                   <span class="num bold">${escapeHtml(formatINR(invoice.paidPaise))} / ${escapeHtml(formatINR(invoice.balanceDuePaise))}</span>
+                 </div>`
+              : ''
+          }
+        </div>
+      </div>
+
+      ${
+        showTermsOnPrint || invoice.notes || seller.signatureDataUrl || invoice.customerSignatureDataUrl
+          ? `<div class="footer-sec">
+               <div><strong>Notes / Terms:</strong> ${escapeHtml(invoice.notes || footerNote)}</div>
+               <div class="sig-grid">
+                 <div class="sig-box">
+                   <div class="sig-img-wrap">
+                     ${invoice.customerSignatureDataUrl ? `<img src="${invoice.customerSignatureDataUrl}" class="sig-img" />` : ''}
                    </div>
-                   <div class="paid-row" style="font-weight:700;color:${statusColor}">
-                     <span>Balance Due</span>
-                     <span class="num">${escapeHtml(formatINR(invoice.balanceDuePaise))}</span>
-                   </div>`
-                : ''
-            }
-          </div>
-        </div>
-      </div>
-
-      ${invoice.notes ? `<div class="notes-line"><strong>Notes:</strong> ${escapeHtml(invoice.notes)}</div>` : ''}
-
-      <div class="bottom-row">
-        <div class="sig-box">
-          ${seller.signatureDataUrl ? `<img src="${seller.signatureDataUrl}" class="sig-img" />` : ''}
-          <div class="sig-lbl">Authorized Signature</div>
-        </div>
-        <div class="sig-box">
-          ${invoice.customerSignatureDataUrl ? `<img src="${invoice.customerSignatureDataUrl}" class="sig-img" />` : ''}
-          <div class="sig-lbl">Customer Signature</div>
-        </div>
-        ${
-          qrSvgA4
-            ? `<div class="qr-side">
-                 ${qrSvgA4}
-                 <div class="qr-cap">Scan to Pay (UPI)</div>
-               </div>`
-            : ''
-        }
-      </div>
-
-      <div class="footer-bar">
-        <span>${showTermsOnPrint && footerNote ? escapeHtml(footerNote) : ''}</span>
-        <span style="white-space:nowrap">Page 1 of 1</span>
-      </div>
+                   <div class="sig-line">Customer Signature</div>
+                 </div>
+                 <div class="sig-box" style="text-align:right">
+                   <div class="sig-img-wrap" style="justify-content:flex-end">
+                     ${seller.signatureDataUrl ? `<img src="${seller.signatureDataUrl}" class="sig-img" />` : ''}
+                   </div>
+                   <div class="sig-line">
+                     <div class="bold" style="color:#262626">For ${escapeHtml(seller.tradeName)}</div>
+                     <div>Authorised Signatory</div>
+                   </div>
+                 </div>
+               </div>
+             </div>`
+          : ''
+      }
     </div>
   </body>
 </html>`;
