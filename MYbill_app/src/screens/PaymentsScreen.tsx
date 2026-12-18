@@ -11,6 +11,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Image as ImageIcon, Plus, QrCode, X } from 'lucide-react-native';
 import { apiFetch, queryClient } from '../api/client';
@@ -41,6 +42,7 @@ import {
 const MODES = ['UPI', 'CASH', 'BANK_TRANSFER', 'CHEQUE'] as const;
 
 export function PaymentsScreen() {
+  const insets = useSafeAreaInsets();
   const [dirTab, setDirTab] = useState<'ALL' | 'IN' | 'OUT'>('ALL');
   const [datePreset, setDatePreset] = useState<DateFilterPreset>('ALL');
   const [search, setSearch] = useState('');
@@ -261,7 +263,7 @@ export function PaymentsScreen() {
       </ScrollView>
 
       <Modal visible={modalOpen} transparent animationType="slide">
-        <View style={styles.modalBg}>
+        <View style={[styles.modalBg, { paddingTop: Math.max(insets.top, 14), paddingBottom: Math.max(insets.bottom, 14) }]}>
           <View style={[styles.modalCard, { maxHeight: '90%' }]}>
             <View style={styles.rowBetween}>
               <Text style={styles.modalTitle}>Record Payment</Text>

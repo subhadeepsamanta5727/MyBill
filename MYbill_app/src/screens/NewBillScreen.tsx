@@ -11,7 +11,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { ArrowLeft, ChevronDown, Plus, QrCode, Trash2, UserPlus, X } from 'lucide-react-native';
@@ -66,6 +66,7 @@ const BILL_TYPES = ['SALE', 'PURCHASE', 'ESTIMATE', 'CREDIT_NOTE'] as const;
 const PAY_MODES = ['CASH', 'UPI', 'BANK_TRANSFER', 'CHEQUE', 'CREDIT'] as const;
 
 export function NewBillScreen() {
+  const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
   const [invoiceType, setInvoiceType] = useState<(typeof BILL_TYPES)[number]>('SALE');
   const [party, setParty] = useState<PartyRecord | null>(null);
@@ -931,7 +932,7 @@ export function NewBillScreen() {
       </ScrollView>
 
       <Modal visible={partyModal} transparent animationType="slide">
-        <View style={styles.modalBg}>
+        <View style={[styles.modalBg, { paddingTop: Math.max(insets.top, 14), paddingBottom: Math.max(insets.bottom, 14) }]}>
           <View style={[styles.modalCard, { maxHeight: '88%' }]}>
             <View style={styles.rowBetween}>
               <Text style={styles.modalTitle}>
@@ -1080,7 +1081,7 @@ export function NewBillScreen() {
       </Modal>
 
       <Modal visible={itemModal} transparent animationType="slide">
-        <View style={styles.modalBg}>
+        <View style={[styles.modalBg, { paddingTop: Math.max(insets.top, 14), paddingBottom: Math.max(insets.bottom, 14) }]}>
           <View style={styles.modalCard}>
             <View style={styles.rowBetween}>
               <Text style={styles.modalTitle}>Add Item</Text>

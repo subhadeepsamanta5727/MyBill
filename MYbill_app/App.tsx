@@ -73,7 +73,7 @@ function MainTabs() {
         tabBarStyle: {
           borderTopColor: theme.colors.border,
           backgroundColor: '#fff',
-          height: 54 + bottomInset,
+          height: 56 + bottomInset,
           paddingBottom: bottomInset,
           paddingTop: 6,
         },
@@ -134,17 +134,25 @@ function RootNavigator() {
   if (!hydrated) {
     return (
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.colors.bg }}>
+        <StatusBar style="dark" />
         <ActivityIndicator size="large" color={theme.colors.primary} />
       </View>
     );
   }
 
   if (!token) {
-    return <LoginScreen />;
+    return (
+      <>
+        <StatusBar style="dark" />
+        <LoginScreen />
+      </>
+    );
   }
 
   return (
-    <NavigationContainer>
+    <>
+      <StatusBar style="light" />
+      <NavigationContainer>
       <RootStack.Navigator>
         <RootStack.Screen name="MainTabs" component={MainTabs} options={{ headerShown: false }} />
         <RootStack.Screen
@@ -159,6 +167,7 @@ function RootNavigator() {
         />
       </RootStack.Navigator>
     </NavigationContainer>
+    </>
   );
 }
 
@@ -166,7 +175,6 @@ export default function App() {
   return (
     <SafeAreaProvider initialMetrics={initialWindowMetrics}>
       <QueryClientProvider client={queryClient}>
-        <StatusBar style="light" />
         <RootNavigator />
       </QueryClientProvider>
     </SafeAreaProvider>

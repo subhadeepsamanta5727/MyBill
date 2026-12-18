@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import QRCode from 'react-native-qrcode-svg';
 import { Check, X } from 'lucide-react-native';
 import { buildUpiUri, formatINR } from '../shared';
@@ -46,13 +47,14 @@ export function UpiQrPopup({
   note,
   asModal = true,
 }: UpiQrPopupProps) {
+  const insets = useSafeAreaInsets();
   if (!visible) return null;
 
   const cleanUpiId = upiId?.trim() ?? '';
   const hasAmount = amountPaise > 0;
 
   const card = (
-    <View style={styles.overlay}>
+    <View style={[styles.overlay, { paddingTop: Math.max(insets.top, 18), paddingBottom: Math.max(insets.bottom, 18) }]}>
       <View style={styles.card}>
         <View style={styles.head}>
           <View style={{ flex: 1 }}>

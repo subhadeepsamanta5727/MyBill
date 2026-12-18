@@ -12,6 +12,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Check, History, Pencil, Percent, Plus, Tag, Trash2, X } from 'lucide-react-native';
 import { apiFetch, queryClient } from '../api/client';
@@ -33,6 +34,7 @@ import type { CategoryRecord, ItemRecord, StockLedgerEntry } from '../types/api'
 import { formatShortDate } from '../utils/datePresets';
 
 export function ItemsScreen() {
+  const insets = useSafeAreaInsets();
   const [search, setSearch] = useState('');
   const [catFilter, setCatFilter] = useState('');
   const [page, setPage] = useState(1);
@@ -596,7 +598,7 @@ export function ItemsScreen() {
 
       {/* Categories Manager Modal */}
       <Modal visible={catModalOpen} transparent animationType="fade">
-        <View style={styles.modalBg}>
+        <View style={[styles.modalBg, { paddingTop: Math.max(insets.top, 14), paddingBottom: Math.max(insets.bottom, 14) }]}>
           <View style={styles.modalCard}>
             <View style={styles.rowBetween}>
               <Text style={styles.modalTitle}>Categories</Text>
@@ -636,7 +638,7 @@ export function ItemsScreen() {
 
       {/* Add / Edit Item Modal */}
       <Modal visible={itemModalOpen} transparent animationType="slide">
-        <View style={styles.modalBg}>
+        <View style={[styles.modalBg, { paddingTop: Math.max(insets.top, 14), paddingBottom: Math.max(insets.bottom, 14) }]}>
           <View style={[styles.modalCard, { maxHeight: '90%' }]}>
             <View style={styles.rowBetween}>
               <Text style={styles.modalTitle}>{editingId ? 'Edit Item' : 'Add New Item'}</Text>
@@ -801,7 +803,7 @@ export function ItemsScreen() {
 
       {/* Stock Adjustment & Ledger Modal */}
       <Modal visible={Boolean(ledgerItem)} transparent animationType="slide">
-        <View style={styles.modalBg}>
+        <View style={[styles.modalBg, { paddingTop: Math.max(insets.top, 14), paddingBottom: Math.max(insets.bottom, 14) }]}>
           <View style={[styles.modalCard, { maxHeight: '85%' }]}>
             <View style={styles.rowBetween}>
               <View style={{ flex: 1 }}>

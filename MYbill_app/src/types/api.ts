@@ -69,6 +69,7 @@ export interface InvoiceLineRecord {
   unitPricePaise: number;
   discountMode?: 'FLAT' | 'PERCENT';
   discountPaise: number;
+  discountAppliedPaise?: number;
   discountPercent?: number;
   gstRate: GstRate;
   taxInclusive: boolean;
@@ -76,6 +77,7 @@ export interface InvoiceLineRecord {
   cgstPaise: number;
   sgstPaise: number;
   igstPaise: number;
+  totalTaxPaise?: number;
   lineTotalPaise: number;
 }
 
@@ -90,6 +92,18 @@ export interface InvoiceRecord {
   billImageUrl?: string;
   billImagePublicId?: string;
   partyId: string;
+  sellerSnapshot?: {
+    legalName?: string;
+    tradeName?: string;
+    gstin?: string;
+    stateCode?: string;
+    address?: string;
+    phone?: string;
+    upiId?: string;
+    upiPayeeName?: string;
+    logoDataUrl?: string;
+    signatureDataUrl?: string;
+  };
   customerSnapshot: {
     name: string;
     phone?: string;
@@ -101,6 +115,7 @@ export interface InvoiceRecord {
   isIntraState: boolean;
   lines: InvoiceLineRecord[];
   subTotalTaxablePaise: number;
+  totalDiscountPaise?: number;
   totalCgstPaise: number;
   totalSgstPaise: number;
   totalIgstPaise: number;
@@ -118,6 +133,7 @@ export interface InvoiceRecord {
   paymentMode: PaymentMode;
   paymentRef?: string;
   notes?: string;
+  customerSignatureDataUrl?: string;
 }
 
 export interface PaymentRecord {

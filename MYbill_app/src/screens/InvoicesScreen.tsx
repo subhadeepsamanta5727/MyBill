@@ -12,6 +12,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import * as ImagePicker from 'expo-image-picker';
 import { SaveFormat, manipulateAsync } from 'expo-image-manipulator';
@@ -34,6 +35,7 @@ const STATUS_TABS = ['ALL', 'PAID', 'PARTIAL', 'UNPAID'] as const;
 const PAY_MODES = ['CASH', 'UPI', 'BANK_TRANSFER', 'CHEQUE'] as const;
 
 export function InvoicesScreen() {
+  const insets = useSafeAreaInsets();
   const [typeFilter, setTypeFilter] = useState<(typeof TYPE_TABS)[number]>('ALL');
   const [statusFilter, setStatusFilter] = useState<(typeof STATUS_TABS)[number]>('ALL');
   const [datePreset, setDatePreset] = useState<DateFilterPreset>('ALL');
@@ -318,7 +320,7 @@ export function InvoicesScreen() {
       </ScrollView>
 
       <Modal visible={qpOpen} transparent animationType="slide">
-        <View style={styles.modalBg}>
+        <View style={[styles.modalBg, { paddingTop: Math.max(insets.top, 14), paddingBottom: Math.max(insets.bottom, 14) }]}>
           <View style={[styles.modalCard, { maxHeight: '90%' }]}>
             <View style={styles.rowBetween}>
               <Text style={styles.modalTitle}>Quick Purchase</Text>

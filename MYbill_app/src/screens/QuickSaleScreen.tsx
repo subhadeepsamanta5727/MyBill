@@ -11,7 +11,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Check, Delete, QrCode, Trash2, UserPlus, X } from 'lucide-react-native';
 import QRCode from 'react-native-qrcode-svg';
@@ -38,6 +38,7 @@ interface QuickLine {
 const MODES = ['CASH', 'UPI', 'BANK_TRANSFER', 'CHEQUE'] as const;
 
 export function QuickSaleScreen() {
+  const insets = useSafeAreaInsets();
   const [expr, setExpr] = useState('');
   const [lines, setLines] = useState<QuickLine[]>([]);
 
@@ -365,8 +366,8 @@ export function QuickSaleScreen() {
         animationType="slide"
         onRequestClose={() => setPreviewVisible(false)}
       >
-        <View style={styles.modalBg}>
-          <View style={styles.previewSheet}>
+        <View style={[styles.modalBg, { paddingTop: Math.max(insets.top, 16) }]}>
+          <View style={[styles.previewSheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
             <View style={styles.modalHead}>
               <View>
                 <Text style={styles.modalTitle}>Preview Bill</Text>
@@ -606,7 +607,7 @@ export function QuickSaleScreen() {
 
       {/* Customer Picker for Balance Due */}
       <Modal visible={partyModalVisible} transparent animationType="fade">
-        <View style={styles.modalBgCenter}>
+        <View style={[styles.modalBgCenter, { paddingTop: Math.max(insets.top, 16), paddingBottom: Math.max(insets.bottom, 16) }]}>
           <View style={styles.partyModalCard}>
             <View style={styles.modalHead}>
               <Text style={styles.modalTitle}>Select Customer for Balance Due</Text>

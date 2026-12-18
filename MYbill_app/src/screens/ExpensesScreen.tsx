@@ -11,6 +11,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Image as ImageIcon, Plus, Trash2, X } from 'lucide-react-native';
 import { apiFetch, queryClient } from '../api/client';
@@ -35,6 +36,7 @@ import {
 const PAY_MODES = ['CASH', 'UPI', 'BANK_TRANSFER', 'CHEQUE'] as const;
 
 export function ExpensesScreen() {
+  const insets = useSafeAreaInsets();
   const [datePreset, setDatePreset] = useState<DateFilterPreset>('ALL');
   const [catFilter, setCatFilter] = useState('');
   const [search, setSearch] = useState('');
@@ -236,7 +238,7 @@ export function ExpensesScreen() {
       </ScrollView>
 
       <Modal visible={modalOpen} transparent animationType="slide">
-        <View style={styles.modalBg}>
+        <View style={[styles.modalBg, { paddingTop: Math.max(insets.top, 14), paddingBottom: Math.max(insets.bottom, 14) }]}>
           <View style={[styles.modalCard, { maxHeight: '90%' }]}>
             <View style={styles.rowBetween}>
               <Text style={styles.modalTitle}>Add Expense</Text>

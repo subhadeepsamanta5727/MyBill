@@ -11,7 +11,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Check, IndianRupee, Plus, QrCode, X } from 'lucide-react-native';
@@ -38,6 +38,7 @@ const PARTY_TABS = ['CUSTOMER', 'SUPPLIER', 'ALL'] as const;
 const PAY_MODES = ['UPI', 'CASH', 'BANK_TRANSFER', 'CHEQUE'] as const;
 
 export function PartiesScreen({ showTabHeader = false }: { showTabHeader?: boolean }) {
+  const insets = useSafeAreaInsets();
   const navigation = useNavigation<any>();
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState<(typeof PARTY_TABS)[number]>('CUSTOMER');
@@ -317,7 +318,7 @@ export function PartiesScreen({ showTabHeader = false }: { showTabHeader?: boole
           setPayParty(null);
         }}
       >
-        <View style={styles.modalBg}>
+        <View style={[styles.modalBg, { paddingTop: Math.max(insets.top, 14), paddingBottom: Math.max(insets.bottom, 14) }]}>
           <View style={[styles.modalCard, { maxHeight: '90%' }]}>
             <View style={styles.rowBetween}>
               <View style={{ flex: 1 }}>

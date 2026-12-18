@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Alert,
   Image,
@@ -9,16 +9,18 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useMutation } from '@tanstack/react-query';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import QRCode from 'react-native-qrcode-svg';
 import { Printer, QrCode, Share2, X } from 'lucide-react-native';
 import { apiFetch, queryClient } from '../api/client';
-import { buildUpiUri, formatINR } from '../shared';
+import { buildUpiUri, formatINR, type PrintFormat } from '../shared';
 import { theme } from '../theme';
 import type { BusinessProfileDto, InvoiceRecord } from '../types/api';
 import { formatShortDate } from '../utils/datePresets';
+import { buildInvoicePrintDocument } from '../utils/invoicePrintHtml';
 import { UpiQrPopup } from './UpiQrPopup';
 
 interface Props {
@@ -29,103 +31,6 @@ interface Props {
   onInvoiceUpdated?: (invoice: InvoiceRecord) => void;
 }
 
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-}
-
-function buildPrintHtml(invoice: InvoiceRecord, profile?: BusinessProfileDto): string {
-  const accent = profile?.invoiceColor ?? '#dc2626';
-  const showBillGst = invoice.gstEnabled !== false && !invoice.isQuickSale;
-  const rows = invoice.lines
-    .map(
-      (line, idx) => `
-      <tr>
-        <td>${idx + 1}</td>
-        <td>${escapeHtml(line.itemName)}${line.serialNumber ? `<br/><strong>S/N: ${escapeHtml(line.serialNumber)}</strong>` : ''}${line.hsnCode ? `<br/><small>HSN: ${escapeHtml(line.hsnCode)}</small>` : ''}</td>
-        <td style="text-align:right">${line.enteredQty} ${escapeHtml(line.unitLabel)}</td>
-        <td style="text-align:right">${formatINR(line.unitPricePaise)}</td>
-        <td style="text-align:right">${formatINR(line.lineTotalPaise)}</td>
-      </tr>`
-    )
-    .join('');
-
-  return `
-    <html>
-      <head>
-        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-        <style>
-          body { font-family: Arial, sans-serif; padding: 18px; color: #111827; font-size: 12px; }
-          .head { border-bottom: 2px solid ${accent}; padding-bottom: 10px; margin-bottom: 12px; }
-          .brand { font-size: 18px; font-weight: bold; color: ${accent}; }
-          .meta { display: flex; justify-content: space-between; margin-bottom: 12px; }
-          table { width: 100%; border-collapse: collapse; margin-top: 8px; }
-          th { background: ${accent}; color: #fff; text-align: left; padding: 6px; font-size: 11px; }
-          td { border-bottom: 1px solid #e5e7eb; padding: 6px; }
-          .totals { margin-top: 14px; text-align: right; }
-          .grand { font-size: 16px; font-weight: bold; color: ${accent}; }
-        </style>
-      </head>
-      <body>
-        <div class="head">
-          <div class="brand">${escapeHtml(profile?.tradeName ?? 'MyBill')}</div>
-          <div>${escapeHtml(profile?.address ?? '')}</div>
-          <div>${profile?.gstin ? `GSTIN: ${escapeHtml(profile.gstin)} | ` : ''}${escapeHtml(profile?.phone ?? '')}</div>
-        </div>
-        <div class="meta">
-          <div>
-            <strong>${escapeHtml(invoice.invoiceType)}</strong>: ${escapeHtml(invoice.invoiceNumber)}<br/>
-            Date: ${escapeHtml(formatShortDate(invoice.invoiceDate))}
-            ${invoice.challanNumber ? `<br/>Challan No: ${escapeHtml(invoice.challanNumber)}` : ''}
-          </div>
-          <div style="text-align:right">
-            <strong>Party:</strong> ${escapeHtml(invoice.customerSnapshot.name)}<br/>
-            Status: ${escapeHtml(invoice.paymentStatus)} (${escapeHtml(invoice.paymentMode)})
-          </div>
-        </div>
-        <table>
-          <thead>
-            <tr>
-              <th>#</th>
-              <th>Item</th>
-              <th style="text-align:right">Qty</th>
-              <th style="text-align:right">Rate</th>
-              <th style="text-align:right">Amount</th>
-            </tr>
-          </thead>
-          <tbody>${rows}</tbody>
-        </table>
-        <div class="totals">
-          ${showBillGst ? `<div>Taxable: ${formatINR(invoice.subTotalTaxablePaise)}</div>` : ''}
-          ${showBillGst ? `<div>Total Tax: ${formatINR(invoice.totalTaxPaise)}</div>` : ''}
-          ${invoice.billDiscountPaise > 0 ? `<div>Discount: -${formatINR(invoice.billDiscountPaise)}</div>` : ''}
-          ${invoice.shippingPaise > 0 ? `<div>${escapeHtml(invoice.shippingLabel || 'Shipping Charges')}: +${formatINR(invoice.shippingPaise)}</div>` : ''}
-          ${
-            (invoice.extraCharges ?? []).length > 0
-              ? (invoice.extraCharges ?? [])
-                  .map(
-                    (c) =>
-                      `<div>${escapeHtml(c.label)}: +${formatINR(c.amountPaise)}</div>`
-                  )
-                  .join('')
-              : invoice.otherChargesPaise > 0
-                ? `<div>Other Charges: +${formatINR(invoice.otherChargesPaise)}</div>`
-                : ''
-          }
-          <div class="grand">Grand Total: ${formatINR(invoice.grandTotalPaise)}</div>
-          <div>Paid: ${formatINR(invoice.paidPaise)} | Balance Due: ${formatINR(invoice.balanceDuePaise)}</div>
-        </div>
-        ${
-          profile?.showTermsOnPrint && profile?.invoiceFooterNote
-            ? `<p style="margin-top:16px;color:#4b5563;font-size:11px;"><strong>Terms:</strong> ${escapeHtml(profile.invoiceFooterNote)}</p>`
-            : ''
-        }
-      </body>
-    </html>`;
-}
-
 export function InvoiceDetailModal({
   visible,
   invoice,
@@ -133,7 +38,15 @@ export function InvoiceDetailModal({
   onClose,
   onInvoiceUpdated,
 }: Props) {
+  const insets = useSafeAreaInsets();
   const [collectQrOpen, setCollectQrOpen] = useState(false);
+  const [printFormat, setPrintFormat] = useState<PrintFormat>(profile?.defaultPrintFormat ?? 'A4');
+
+  useEffect(() => {
+    if (profile?.defaultPrintFormat) {
+      setPrintFormat(profile.defaultPrintFormat);
+    }
+  }, [profile?.defaultPrintFormat]);
 
   const settleUpiMutation = useMutation({
     mutationFn: async () => {
@@ -205,7 +118,8 @@ export function InvoiceDetailModal({
   async function handlePrint() {
     if (!invoice) return;
     try {
-      await Print.printAsync({ html: buildPrintHtml(invoice, profile) });
+      const doc = buildInvoicePrintDocument(invoice, profile, printFormat);
+      await Print.printAsync({ html: doc.html, width: doc.width, height: doc.height });
     } catch (err) {
       Alert.alert('Print Error', err instanceof Error ? err.message : 'Unable to open print dialog');
     }
@@ -214,7 +128,12 @@ export function InvoiceDetailModal({
   async function handleSharePdf() {
     if (!invoice) return;
     try {
-      const { uri } = await Print.printToFileAsync({ html: buildPrintHtml(invoice, profile) });
+      const doc = buildInvoicePrintDocument(invoice, profile, printFormat);
+      const { uri } = await Print.printToFileAsync({
+        html: doc.html,
+        width: doc.width,
+        height: doc.height,
+      });
       const canShare = await Sharing.isAvailableAsync();
       if (canShare) {
         await Sharing.shareAsync(uri, { mimeType: 'application/pdf', dialogTitle: invoice.invoiceNumber });
@@ -236,8 +155,8 @@ export function InvoiceDetailModal({
         onClose();
       }}
     >
-      <View style={styles.backdrop}>
-        <View style={styles.sheet}>
+      <View style={[styles.backdrop, { paddingTop: Math.max(insets.top, 16) }]}>
+        <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
           <View style={[styles.header, { borderBottomColor: accent }]}>
             <View>
               <Text style={[styles.docTitle, { color: accent }]}>{invoice.invoiceNumber}</Text>
@@ -295,10 +214,23 @@ export function InvoiceDetailModal({
                     <Text style={styles.sumLabel}>Taxable</Text>
                     <Text style={styles.sumVal}>{formatINR(invoice.subTotalTaxablePaise)}</Text>
                   </View>
-                  <View style={styles.sumRow}>
-                    <Text style={styles.sumLabel}>GST Tax</Text>
-                    <Text style={styles.sumVal}>{formatINR(invoice.totalTaxPaise)}</Text>
-                  </View>
+                  {invoice.isIntraState ? (
+                    <>
+                      <View style={styles.sumRow}>
+                        <Text style={styles.sumLabel}>CGST</Text>
+                        <Text style={styles.sumVal}>{formatINR(invoice.totalCgstPaise)}</Text>
+                      </View>
+                      <View style={styles.sumRow}>
+                        <Text style={styles.sumLabel}>SGST</Text>
+                        <Text style={styles.sumVal}>{formatINR(invoice.totalSgstPaise)}</Text>
+                      </View>
+                    </>
+                  ) : (
+                    <View style={styles.sumRow}>
+                      <Text style={styles.sumLabel}>IGST</Text>
+                      <Text style={styles.sumVal}>{formatINR(invoice.totalIgstPaise)}</Text>
+                    </View>
+                  )}
                 </>
               )}
               {invoice.billDiscountPaise > 0 && (
@@ -384,6 +316,29 @@ export function InvoiceDetailModal({
               </TouchableOpacity>
             ) : null}
           </ScrollView>
+
+          <View style={styles.formatBar}>
+            <Text style={styles.formatLabel}>PDF / Print Format:</Text>
+            <View style={styles.formatToggle}>
+              {(['A4', 'THERMAL'] as const).map((fmt) => {
+                const active = printFormat === fmt;
+                return (
+                  <TouchableOpacity
+                    key={fmt}
+                    onPress={() => setPrintFormat(fmt)}
+                    style={[
+                      styles.formatPill,
+                      active && { backgroundColor: accent, borderColor: accent },
+                    ]}
+                  >
+                    <Text style={[styles.formatPillText, active && { color: '#fff' }]}>
+                      {fmt === 'A4' ? 'A4 PDF' : 'Thermal'}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
 
           <View style={styles.actions}>
             {canCollectUpi && (
@@ -512,6 +467,24 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     backgroundColor: '#fff',
   },
+  formatBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingTop: 10,
+  },
+  formatLabel: { fontSize: 12, fontWeight: '700', color: theme.colors.textMuted },
+  formatToggle: { flexDirection: 'row', gap: 6 },
+  formatPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: theme.colors.borderMuted,
+    backgroundColor: '#fff',
+  },
+  formatPillText: { fontSize: 11, fontWeight: '800', color: theme.colors.text },
   actions: {
     flexDirection: 'row',
     gap: 10,

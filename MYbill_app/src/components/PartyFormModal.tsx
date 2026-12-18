@@ -9,6 +9,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useMutation } from '@tanstack/react-query';
 import { X } from 'lucide-react-native';
 import { apiFetch, queryClient } from '../api/client';
@@ -25,6 +26,7 @@ interface Props {
 }
 
 export function PartyFormModal({ visible, party, initialName = '', onClose, onSaved }: Props) {
+  const insets = useSafeAreaInsets();
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
@@ -97,7 +99,7 @@ export function PartyFormModal({ visible, party, initialName = '', onClose, onSa
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={styles.modalBg}>
+      <View style={[styles.modalBg, { paddingTop: Math.max(insets.top, 14), paddingBottom: Math.max(insets.bottom, 14) }]}>
         <View style={[styles.modalCard, { maxHeight: '90%' }]}>
           <View style={styles.rowBetween}>
             <Text style={styles.modalTitle}>{party ? 'Edit Party' : 'Add Party'}</Text>

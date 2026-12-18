@@ -9,6 +9,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import { SaveFormat, manipulateAsync } from 'expo-image-manipulator';
 import { Camera, Image as ImageIcon, Trash2, X } from 'lucide-react-native';
@@ -144,10 +145,11 @@ export function ProofPhotoModal({
   photo: { url: string; title: string } | null;
   onClose: () => void;
 }) {
+  const insets = useSafeAreaInsets();
   if (!photo) return null;
   return (
     <Modal visible={Boolean(photo)} transparent animationType="fade" onRequestClose={onClose}>
-      <View style={styles.modalBg}>
+      <View style={[styles.modalBg, { paddingTop: Math.max(insets.top, 16), paddingBottom: Math.max(insets.bottom, 16) }]}>
         <View style={styles.modalCard}>
           <View style={styles.modalHead}>
             <Text style={styles.modalTitle} numberOfLines={1}>
