@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import {
   Alert,
   Image,
-  Linking,
   Modal,
   ScrollView,
   StyleSheet,
@@ -12,8 +11,6 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useMutation } from '@tanstack/react-query';
-import * as Print from 'expo-print';
-import * as Sharing from 'expo-sharing';
 import { MessageCircle, Printer, QrCode, Share2, X } from 'lucide-react-native';
 import { apiFetch, queryClient } from '../api/client';
 import { buildUpiUri, formatINR, type PrintFormat } from '../shared';
@@ -21,6 +18,7 @@ import { theme } from '../theme';
 import type { BusinessProfileDto, InvoiceRecord } from '../types/api';
 import { formatShortDate } from '../utils/datePresets';
 import { buildInvoicePrintDocument } from '../utils/invoicePrintHtml';
+import { printPdfHtml, sharePdfFile } from '../utils/pdfShare';
 import { InvoicePreviewCard } from './InvoicePreviewCard';
 import { UpiQrPopup } from './UpiQrPopup';
 
@@ -42,6 +40,7 @@ export function InvoiceDetailModal({
   const insets = useSafeAreaInsets();
   const [collectQrOpen, setCollectQrOpen] = useState(false);
   const [printFormat, setPrintFormat] = useState<PrintFormat>(profile?.defaultPrintFormat ?? 'A4');
+  const [pdfBusy, setPdfBusy] = useState(false);
 
   useEffect(() => {
     if (profile?.defaultPrintFormat) {
@@ -102,37 +101,20 @@ export function InvoiceDetailModal({
   const accent = profile?.invoiceColor ?? theme.colors.primary;
 
   async function handlePrint() {
-    if (!invoice) return;
+    if (!invoice || pdfBusy) return;
+    setPdfBusy(true);
     try {
       const doc = buildInvoicePrintDocument(invoice, profile, printFormat);
-      await Print.printAsync({ html: doc.html, width: doc.width, height: doc.height });
+      await printPdfHtml({ html: doc.html, width: doc.width, height: doc.height });
     } catch (err) {
       Alert.alert('Print Error', err instanceof Error ? err.message : 'Unable to open print dialog');
+    } finally {
+      setPdfBusy(false);
     }
   }
 
-  async function handleSharePdf() {
-    if (!invoice) return;
-    try {
-      const doc = buildInvoicePrintDocument(invoice, profile, printFormat);
-      const { uri } = await Print.printToFileAsync({
-        html: doc.html,
-        width: doc.width,
-        height: doc.height,
-      });
-      const canShare = await Sharing.isAvailableAsync();
-      if (canShare) {
-        await Sharing.shareAsync(uri, { mimeType: 'application/pdf', dialogTitle: invoice.invoiceNumber });
-      } else {
-        Alert.alert('PDF Saved', `Saved to ${uri}`);
-      }
-    } catch (err) {
-      Alert.alert('Share Error', err instanceof Error ? err.message : 'Unable to generate PDF');
-    }
-  }
-
-  async function handleShareWhatsApp() {
-    if (!invoice) return;
+  function buildInvoiceWhatsAppUrl(): string {
+    if (!invoice) return 'https://wa.me/';
     const tradeName = invoice.sellerSnapshot?.tradeName || profile?.tradeName || 'MyBill';
     const itemsText = invoice.isQuickSale
       ? invoice.lines
@@ -160,11 +142,27 @@ export function InvoiceDetailModal({
       `Items: ${itemsText}\n` +
       `Total: *${formatINR(invoice.grandTotalPaise)}*` +
       (shareUpi ? `\nPay via UPI: ${shareUpi}` : '');
-    const waUrl = `https://wa.me/?text=${encodeURIComponent(msg)}`;
+    const digits = (invoice.customerSnapshot.phone ?? '').replace(/\D/g, '');
+    const waTarget = digits.length === 10 ? `91${digits}` : digits.length >= 11 ? digits : '';
+    return waTarget
+      ? `https://wa.me/${waTarget}?text=${encodeURIComponent(msg)}`
+      : `https://wa.me/?text=${encodeURIComponent(msg)}`;
+  }
+
+  async function handleSharePdf(dialogTitle?: string) {
+    if (!invoice || pdfBusy) return;
+    setPdfBusy(true);
     try {
-      await Linking.openURL(waUrl);
-    } catch {
-      Alert.alert('WhatsApp Unavailable', 'Could not open WhatsApp on this device.');
+      const doc = buildInvoicePrintDocument(invoice, profile, printFormat);
+      await sharePdfFile({
+        html: doc.html,
+        width: doc.width,
+        height: doc.height,
+        dialogTitle: dialogTitle ?? invoice.invoiceNumber,
+        fallbackWhatsAppUrl: buildInvoiceWhatsAppUrl(),
+      });
+    } finally {
+      setPdfBusy(false);
     }
   }
 
@@ -285,19 +283,25 @@ export function InvoiceDetailModal({
               </TouchableOpacity>
             )}
             <TouchableOpacity
-              onPress={handleShareWhatsApp}
-              style={[styles.actionBtn, styles.waBtn]}
+              onPress={() => void handleSharePdf(`Share ${invoice.invoiceNumber} PDF in WhatsApp`)}
+              disabled={pdfBusy}
+              style={[styles.actionBtn, styles.waBtn, pdfBusy && { opacity: 0.6 }]}
             >
               <MessageCircle size={15} color="#065f46" />
-              <Text style={styles.waBtnText}>WhatsApp</Text>
+              <Text style={styles.waBtnText}>{pdfBusy ? 'PDF...' : 'WhatsApp'}</Text>
             </TouchableOpacity>
-            <TouchableOpacity onPress={handlePrint} style={[styles.actionBtn, styles.outlineBtn]}>
+            <TouchableOpacity
+              onPress={() => void handlePrint()}
+              disabled={pdfBusy}
+              style={[styles.actionBtn, styles.outlineBtn, pdfBusy && { opacity: 0.6 }]}
+            >
               <Printer size={15} color={theme.colors.primary} />
               <Text style={styles.outlineBtnText}>Print</Text>
             </TouchableOpacity>
             <TouchableOpacity
-              onPress={handleSharePdf}
-              style={[styles.actionBtn, { backgroundColor: accent }]}
+              onPress={() => void handleSharePdf(invoice.invoiceNumber)}
+              disabled={pdfBusy}
+              style={[styles.actionBtn, { backgroundColor: accent }, pdfBusy && { opacity: 0.6 }]}
             >
               <Share2 size={15} color="#fff" />
               <Text style={styles.primaryBtnText}>PDF</Text>

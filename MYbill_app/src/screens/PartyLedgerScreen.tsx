@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Linking,
   Modal,
   RefreshControl,
   ScrollView,
@@ -14,8 +13,6 @@ import {
 import { useRoute } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery } from '@tanstack/react-query';
-import * as Print from 'expo-print';
-import * as Sharing from 'expo-sharing';
 import { IndianRupee, MessageCircle, Pencil, Printer, Receipt, Share2, X } from 'lucide-react-native';
 import { apiFetch } from '../api/client';
 import { DateFilterBar } from '../components/DateFilterBar';
@@ -32,6 +29,7 @@ import {
   formatShortDate,
   type DateFilterPreset,
 } from '../utils/datePresets';
+import { printPdfHtml, sharePdfFile } from '../utils/pdfShare';
 
 function escapeHtml(text?: string | null): string {
   return String(text ?? '')
@@ -206,9 +204,15 @@ export function PartyLedgerScreen() {
     setPdfBusy(true);
     try {
       const html = buildLedgerPdfHtml(party, ledgerQuery.data, profileQuery.data);
-      setPdfMenuOpen(false);
-      await Print.printAsync({ html, width: 595, height: 842 });
+      await printPdfHtml({
+        html,
+        onBeforePrint: async () => {
+          setPdfMenuOpen(false);
+          await new Promise((r) => setTimeout(r, 150));
+        },
+      });
     } catch (err) {
+      setPdfMenuOpen(false);
       Alert.alert('PDF Error', err instanceof Error ? err.message : 'Unable to print/save PDF');
     } finally {
       setPdfBusy(false);
@@ -241,28 +245,16 @@ export function PartyLedgerScreen() {
     setPdfBusy(true);
     try {
       const html = buildLedgerPdfHtml(party, ledgerQuery.data, profileQuery.data);
-      const { uri } = await Print.printToFileAsync({
+      await sharePdfFile({
         html,
-        width: 595,
-        height: 842,
+        dialogTitle: `${party.name || 'Party'} Statement PDF`,
+        fallbackWhatsAppUrl: buildWhatsAppStatementUrl(),
+        onBeforeShare: async () => {
+          setPdfMenuOpen(false);
+          await new Promise((r) => setTimeout(r, 150));
+        },
+        onErrorDismiss: () => setPdfMenuOpen(false),
       });
-      if (await Sharing.isAvailableAsync()) {
-        setPdfMenuOpen(false);
-        await Sharing.shareAsync(uri, {
-          mimeType: 'application/pdf',
-          UTI: 'com.adobe.pdf',
-          dialogTitle: `${party.name || 'Party'} Statement`,
-        });
-        return;
-      }
-      throw new Error('File sharing unavailable');
-    } catch {
-      setPdfMenuOpen(false);
-      try {
-        await Linking.openURL(buildWhatsAppStatementUrl());
-      } catch {
-        Alert.alert('WhatsApp Unavailable', 'Could not open WhatsApp on this device.');
-      }
     } finally {
       setPdfBusy(false);
     }
@@ -588,7 +580,9 @@ export function PartyLedgerScreen() {
                 activeOpacity={0.85}
               >
                 <MessageCircle size={18} color="#fff" />
-                <Text style={styles.pdfMenuBtnText}>Share in WhatsApp</Text>
+                <Text style={styles.pdfMenuBtnText}>
+                  {pdfBusy ? 'Preparing PDF...' : 'Share in WhatsApp (PDF)'}
+                </Text>
               </TouchableOpacity>
             </View>
           </View>
