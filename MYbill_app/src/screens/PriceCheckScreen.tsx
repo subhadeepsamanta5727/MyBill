@@ -148,22 +148,6 @@ export function PriceCheckScreen() {
         ) : null}
 
         <View style={styles.filterGroup}>
-          <View style={styles.searchWrap}>
-            <Search size={18} color={theme.colors.primary} />
-            <TextInput
-              value={query}
-              onChangeText={setQuery}
-              placeholder="Search item name, SKU, barcode, HSN..."
-              style={styles.searchInput}
-              autoCapitalize="none"
-            />
-            {query.length > 0 && (
-              <TouchableOpacity onPress={() => setQuery('')}>
-                <X size={18} color={theme.colors.textMuted} />
-              </TouchableOpacity>
-            )}
-          </View>
-
           <View>
             <View style={styles.categorySelectBtn}>
               <TouchableOpacity
@@ -238,6 +222,22 @@ export function PriceCheckScreen() {
                   })}
                 </ScrollView>
               </View>
+            )}
+          </View>
+
+          <View style={styles.searchWrap}>
+            <Search size={18} color={theme.colors.primary} />
+            <TextInput
+              value={query}
+              onChangeText={setQuery}
+              placeholder="Search item name, SKU, barcode, HSN..."
+              style={styles.searchInput}
+              autoCapitalize="none"
+            />
+            {query.length > 0 && (
+              <TouchableOpacity onPress={() => setQuery('')}>
+                <X size={18} color={theme.colors.textMuted} />
+              </TouchableOpacity>
             )}
           </View>
         </View>
