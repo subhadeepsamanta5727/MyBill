@@ -28,7 +28,7 @@ const MENU = [
   { route: 'Payments', title: 'Payment In / Out', sub: 'Record receipts & vendor payouts', Icon: Wallet, highlight: false },
   { route: 'Expenses', title: 'Expenses', sub: 'Track shop expenses by category', Icon: ReceiptText, highlight: false },
   { route: 'Reports', title: 'Reports & Cash in Hand', sub: 'Day Book, Sales, Purchases & Cash', Icon: TrendingUp, highlight: false },
-  { route: 'Settings', title: 'Settings & Server URL', sub: 'API connection, UPI & preferences', Icon: Settings, highlight: false },
+  { route: 'Settings', title: 'Settings', sub: 'Business, Invoice, API & Application settings', Icon: Settings, highlight: false },
 ] as const;
 
 export function MoreHubScreen() {

@@ -4,7 +4,7 @@ import type { AuthUser } from '../types/api';
 
 const STORAGE_KEY = 'mybill_mobile_session_v1';
 
-const DEFAULT_API_URL = 'https://mybill-m54k.onrender.com';
+export const DEFAULT_API_URL = 'https://mybill-m54k.onrender.com';
 
 interface PersistedSession {
   serverUrl: string;
