@@ -130,6 +130,17 @@ export function QuickSaleScreen() {
     setExpr('');
   }
 
+  function handleClearAll() {
+    setLines([]);
+    setExpr('');
+    setDiscountInput('');
+    setPaidInput('');
+    setReceivedFull(true);
+    setPaymentMode('CASH');
+    setProofPhoto(null);
+    setSelectedParty(null);
+  }
+
   function handleSaveOpenPreview() {
     let workingLines = lines;
     if (expr.trim()) {
@@ -235,14 +246,7 @@ export function QuickSaleScreen() {
           <Text style={styles.headerSub}>Walk-in POS Calculator</Text>
         </View>
         <TouchableOpacity
-          onPress={() => {
-            setLines([]);
-            setExpr('');
-            setDiscountInput('');
-            setPaidInput('');
-            setReceivedFull(true);
-            setSelectedParty(null);
-          }}
+          onPress={handleClearAll}
           style={styles.clearBtn}
         >
           <Text style={styles.clearText}>Clear All</Text>
@@ -345,17 +349,26 @@ export function QuickSaleScreen() {
             </View>
           ))}
 
-          {/* Full-width Save button -> opens Preview Bill */}
-          <TouchableOpacity
-            onPress={handleSaveOpenPreview}
-            style={styles.saveActionBtn}
-            activeOpacity={0.85}
-          >
-            <Text style={styles.saveActionText}>
-              Save & Preview Bill{' '}
-              {effectiveTotalPaise > 0 ? `(${formatINR(effectiveTotalPaise)})` : ''}
-            </Text>
-          </TouchableOpacity>
+          {/* Bottom row: AC (All Clear) under C + Save & Preview Bill */}
+          <View style={styles.bottomActionRow}>
+            <TouchableOpacity
+              onPress={handleClearAll}
+              style={styles.acActionBtn}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.acActionText}>AC</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={handleSaveOpenPreview}
+              style={styles.saveActionBtn}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.saveActionText} numberOfLines={1} adjustsFontSizeToFit>
+                Save & Preview Bill{' '}
+                {effectiveTotalPaise > 0 ? `(${formatINR(effectiveTotalPaise)})` : ''}
+              </Text>
+            </TouchableOpacity>
+          </View>
         </View>
       </View>
 
@@ -804,14 +817,35 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.primary,
   },
   keyText: { fontSize: 24, fontWeight: '800', color: theme.colors.text },
-  saveActionBtn: {
+  bottomActionRow: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  acActionBtn: {
+    flex: 1,
     height: 48,
+    borderRadius: 12,
+    backgroundColor: theme.colors.primarySoft,
+    borderWidth: 1.5,
+    borderColor: theme.colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  acActionText: {
+    color: theme.colors.primary,
+    fontSize: 18,
+    fontWeight: '900',
+  },
+  saveActionBtn: {
+    flex: 3,
+    height: 48,
+    paddingHorizontal: 10,
     borderRadius: 12,
     backgroundColor: '#059669',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  saveActionText: { color: '#fff', fontSize: 16, fontWeight: '900' },
+  saveActionText: { color: '#fff', fontSize: 15, fontWeight: '900' },
 
   // Preview modal styles
   modalBg: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
