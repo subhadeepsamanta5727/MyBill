@@ -31,11 +31,16 @@ import {
   type DateFilterPreset,
 } from '../utils/datePresets';
 
-function escapeHtml(text: string): string {
-  return text
+function escapeHtml(text?: string | null): string {
+  return String(text ?? '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function normalizeHexColor(raw?: string): string {
+  return raw && /^#[0-9a-fA-F]{6}$/.test(raw.trim()) ? raw.trim() : '#dc2626';
 }
 
 function buildLedgerPdfHtml(
@@ -43,7 +48,18 @@ function buildLedgerPdfHtml(
   data: PartyLedgerResponse,
   profile?: BusinessProfileDto
 ): string {
-  const accent = profile?.invoiceColor ?? '#dc2626';
+  const accent = normalizeHexColor(profile?.invoiceColor);
+  const rows = Array.isArray(data.ledger) ? data.ledger : [];
+  const summary = data.summary ?? {
+    openingBalancePaise: 0,
+    totalDebitPaise: 0,
+    totalCreditPaise: 0,
+    closingBalancePaise: party.currentBalancePaise ?? 0,
+    from: null,
+    to: null,
+  };
+  const stateLabel = party.stateCode ? getStateName(party.stateCode) : '';
+
   const openingRowHtml = `
     <tr style="background:#fffbeb;font-weight:bold;">
       <td>Start</td>
@@ -51,13 +67,13 @@ function buildLedgerPdfHtml(
       <td>—</td>
       <td style="text-align:right;color:#9ca3af;">—</td>
       <td style="text-align:right;color:#9ca3af;">—</td>
-      <td style="text-align:right;font-weight:bold;">${formatINR(data.summary.openingBalancePaise, true)}</td>
+      <td style="text-align:right;font-weight:bold;">${formatINR(summary.openingBalancePaise, true)}</td>
     </tr>`;
   const rowsHtml =
     openingRowHtml +
-    (data.ledger.length === 0
+    (rows.length === 0
       ? `<tr><td colspan="6" style="text-align:center;color:#6b7280;padding:14px;">No ledger entries in this period.</td></tr>`
-      : data.ledger
+      : rows
           .map(
             (row) => `
           <tr>
@@ -72,47 +88,52 @@ function buildLedgerPdfHtml(
           .join(''));
   const footerRowHtml = `
     <tr style="background:#fef2f2;font-weight:bold;color:#b91c1c;">
-      <td colspan="3">Closing Balance / Totals (${data.ledger.length} entries)</td>
-      <td style="text-align:right;">${formatINR(data.summary.totalDebitPaise)}</td>
-      <td style="text-align:right;color:#047857;">${formatINR(data.summary.totalCreditPaise)}</td>
-      <td style="text-align:right;">${formatINR(data.summary.closingBalancePaise, true)}</td>
+      <td colspan="3">Closing Balance / Totals (${rows.length} entries)</td>
+      <td style="text-align:right;">${formatINR(summary.totalDebitPaise)}</td>
+      <td style="text-align:right;color:#047857;">${formatINR(summary.totalCreditPaise)}</td>
+      <td style="text-align:right;">${formatINR(summary.closingBalancePaise, true)}</td>
     </tr>`;
 
-  return `
+  return `<!DOCTYPE html>
     <html>
       <head>
+        <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <style>
-          body { font-family: Arial, sans-serif; padding: 18px; color: #111827; font-size: 12px; }
+          @page { size: A4; margin: 12mm; }
+          * { box-sizing: border-box; }
+          body { font-family: Arial, Helvetica, sans-serif; margin: 0; padding: 14px; color: #111827; font-size: 12px; }
           .head { border-bottom: 2px solid ${accent}; padding-bottom: 10px; margin-bottom: 12px; }
           .brand { font-size: 18px; font-weight: bold; color: ${accent}; }
-          .party { background: #fef2f2; border: 1px solid #fecaca; padding: 10px; border-radius: 8px; margin-bottom: 12px; }
-          .kpis { display: flex; gap: 8px; margin-bottom: 12px; }
-          .kpi { flex: 1; border: 1px solid #e5e7eb; border-radius: 6px; padding: 8px; }
+          .party { background: #fef2f2; border: 1px solid #fecaca; padding: 10px; border-radius: 8px; margin-bottom: 12px; line-height: 1.45; }
+          .kpi-table { width: 100%; border-collapse: separate; border-spacing: 6px 0; margin: 0 -6px 12px -6px; }
+          .kpi-cell { width: 25%; border: 1px solid #e5e7eb; border-radius: 6px; padding: 8px; vertical-align: top; }
           .kpi-label { font-size: 10px; color: #6b7280; }
-          .kpi-val { font-size: 14px; font-weight: bold; margin-top: 2px; }
-          table { width: 100%; border-collapse: collapse; }
-          th { background: ${accent}; color: #fff; text-align: left; padding: 6px; font-size: 11px; }
-          td { border-bottom: 1px solid #e5e7eb; padding: 6px; font-size: 11px; }
+          .kpi-val { font-size: 13px; font-weight: bold; margin-top: 2px; }
+          table.ledger { width: 100%; border-collapse: collapse; }
+          table.ledger th { background: ${accent}; color: #fff; text-align: left; padding: 6px; font-size: 11px; }
+          table.ledger td { border-bottom: 1px solid #e5e7eb; padding: 6px; font-size: 11px; }
         </style>
       </head>
       <body>
         <div class="head">
-          <div class="brand">${escapeHtml(profile?.tradeName ?? 'MyBill')} — Party Statement</div>
-          <div>${escapeHtml(profile?.address ?? '')}</div>
+          <div class="brand">${escapeHtml(profile?.tradeName || 'MyBill')} — Party Statement</div>
+          ${profile?.address ? `<div>${escapeHtml(profile.address)}</div>` : ''}
         </div>
         <div class="party">
           <strong>${escapeHtml(party.name)}</strong> (${escapeHtml(party.type)})<br/>
-          ${party.phone ? `Phone: ${escapeHtml(party.phone)} | ` : ''}${party.gstin ? `GSTIN: ${escapeHtml(party.gstin)} | ` : ''}${escapeHtml(getStateName(party.stateCode))}
+          ${party.phone ? `Phone: ${escapeHtml(party.phone)} | ` : ''}${party.gstin ? `GSTIN: ${escapeHtml(party.gstin)} | ` : ''}${escapeHtml(stateLabel)}
           ${party.address ? `<br/>${escapeHtml(party.address)}` : ''}
         </div>
-        <div class="kpis">
-          <div class="kpi"><div class="kpi-label">Opening</div><div class="kpi-val">${formatINR(data.summary.openingBalancePaise, true)}</div></div>
-          <div class="kpi"><div class="kpi-label">Debit (+)</div><div class="kpi-val">${formatINR(data.summary.totalDebitPaise)}</div></div>
-          <div class="kpi"><div class="kpi-label">Credit (-)</div><div class="kpi-val">${formatINR(data.summary.totalCreditPaise)}</div></div>
-          <div class="kpi"><div class="kpi-label">Closing</div><div class="kpi-val" style="color:${accent}">${formatINR(data.summary.closingBalancePaise, true)}</div></div>
-        </div>
-        <table>
+        <table class="kpi-table">
+          <tr>
+            <td class="kpi-cell"><div class="kpi-label">Opening</div><div class="kpi-val">${formatINR(summary.openingBalancePaise, true)}</div></td>
+            <td class="kpi-cell"><div class="kpi-label">Debit (+)</div><div class="kpi-val">${formatINR(summary.totalDebitPaise)}</div></td>
+            <td class="kpi-cell"><div class="kpi-label">Credit (-)</div><div class="kpi-val">${formatINR(summary.totalCreditPaise)}</div></td>
+            <td class="kpi-cell"><div class="kpi-label">Closing</div><div class="kpi-val" style="color:${accent}">${formatINR(summary.closingBalancePaise, true)}</div></td>
+          </tr>
+        </table>
+        <table class="ledger">
           <thead>
             <tr>
               <th>Date</th>
@@ -139,6 +160,7 @@ export function PartyLedgerScreen() {
   const [quickPayOpen, setQuickPayOpen] = useState(false);
   const [payLaterOpen, setPayLaterOpen] = useState(false);
   const [previewInvoice, setPreviewInvoice] = useState<InvoiceRecord | null>(null);
+  const [pdfBusy, setPdfBusy] = useState(false);
   const [datePreset, setDatePreset] = useState<DateFilterPreset>('ALL');
   const [page, setPage] = useState(1);
 
@@ -177,20 +199,42 @@ export function PartyLedgerScreen() {
   }
 
   async function handleSharePdf() {
-    if (!ledgerQuery.data) return;
+    if (!ledgerQuery.data || pdfBusy) return;
+    setPdfBusy(true);
+    let html = '';
     try {
-      const html = buildLedgerPdfHtml(party, ledgerQuery.data, profileQuery.data);
-      const { uri } = await Print.printToFileAsync({ html });
+      html = buildLedgerPdfHtml(party, ledgerQuery.data, profileQuery.data);
+      const { uri } = await Print.printToFileAsync({
+        html,
+        width: 595,
+        height: 842,
+      });
       if (await Sharing.isAvailableAsync()) {
         await Sharing.shareAsync(uri, {
           mimeType: 'application/pdf',
-          dialogTitle: `${party.name} Statement`,
+          UTI: 'com.adobe.pdf',
+          dialogTitle: `${party.name || 'Party'} Statement`,
         });
       } else {
-        Alert.alert('PDF Saved', uri);
+        await Print.printAsync({ html, width: 595, height: 842 });
       }
     } catch (err) {
-      Alert.alert('Share Error', err instanceof Error ? err.message : 'Unable to export PDF');
+      const msg = err instanceof Error ? err.message : 'Unable to export PDF';
+      Alert.alert('PDF Share Error', msg, [
+        { text: 'OK', style: 'cancel' },
+        ...(html
+          ? [
+              {
+                text: 'Print / Save PDF',
+                onPress: () => {
+                  void Print.printAsync({ html, width: 595, height: 842 }).catch(() => undefined);
+                },
+              },
+            ]
+          : []),
+      ]);
+    } finally {
+      setPdfBusy(false);
     }
   }
 
@@ -228,11 +272,11 @@ export function PartyLedgerScreen() {
           </View>
           <TouchableOpacity
             onPress={() => void handleSharePdf()}
-            disabled={!ledgerQuery.data}
-            style={[styles.pdfBtn, !ledgerQuery.data && { opacity: 0.5 }]}
+            disabled={!ledgerQuery.data || pdfBusy}
+            style={[styles.pdfBtn, (!ledgerQuery.data || pdfBusy) && { opacity: 0.55 }]}
           >
             <Share2 size={14} color="#fff" />
-            <Text style={styles.pdfBtnText}>PDF</Text>
+            <Text style={styles.pdfBtnText}>{pdfBusy ? 'PDF...' : 'PDF'}</Text>
           </TouchableOpacity>
         </View>
 
