@@ -283,11 +283,38 @@ export function PartyLedgerScreen() {
                 {formatINR(summary?.totalCreditPaise ?? 0)}
               </Text>
             </View>
-            <View style={[styles.kpiCard, styles.closingCard]}>
-              <Text style={[styles.kpiLabel, { color: theme.colors.primaryDark }]}>
+            <View
+              style={[
+                styles.kpiCard,
+                liveClosingBalancePaise < 0 && !isSupplierOnly
+                  ? styles.closingCreditCard
+                  : styles.closingCard,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.kpiLabel,
+                  {
+                    color:
+                      liveClosingBalancePaise < 0 && !isSupplierOnly
+                        ? '#065f46'
+                        : theme.colors.primaryDark,
+                  },
+                ]}
+              >
                 Closing Balance
               </Text>
-              <Text style={[styles.kpiVal, { color: theme.colors.primary }]}>
+              <Text
+                style={[
+                  styles.kpiVal,
+                  {
+                    color:
+                      liveClosingBalancePaise < 0 && !isSupplierOnly
+                        ? theme.colors.success
+                        : theme.colors.primary,
+                  },
+                ]}
+              >
                 {formatINR(summary?.closingBalancePaise ?? 0, true)}
               </Text>
             </View>
@@ -513,6 +540,10 @@ const styles = StyleSheet.create({
   closingCard: {
     backgroundColor: '#fef2f2',
     borderColor: theme.colors.primary,
+  },
+  closingCreditCard: {
+    backgroundColor: '#ecfdf5',
+    borderColor: theme.colors.success,
   },
   kpiLabel: { fontSize: 11, fontWeight: '700', color: theme.colors.textMuted },
   kpiVal: { fontSize: 17, fontWeight: '900', color: theme.colors.text, marginTop: 3 },

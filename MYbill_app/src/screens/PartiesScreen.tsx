@@ -138,6 +138,13 @@ export function PartiesScreen({ showTabHeader = false }: { showTabHeader?: boole
         ) : (
           paged.map((p) => {
             const bal = p.currentBalancePaise;
+            const isCredit = p.type === 'SUPPLIER' ? bal > 0 : bal < 0;
+            const isDue = p.type === 'SUPPLIER' ? bal < 0 : bal > 0;
+            const balColor = isDue
+              ? theme.colors.danger
+              : isCredit
+                ? theme.colors.success
+                : theme.colors.textMuted;
             return (
               <TouchableOpacity
                 key={p._id}
@@ -153,23 +160,19 @@ export function PartiesScreen({ showTabHeader = false }: { showTabHeader?: boole
                   {Boolean(p.gstin) && <Text style={styles.sub}>GSTIN: {p.gstin}</Text>}
                 </View>
                 <View style={{ alignItems: 'flex-end', gap: 5 }}>
-                  <Text
-                    style={[
-                      styles.bal,
-                      {
-                        color:
-                          bal > 0
-                            ? theme.colors.success
-                            : bal < 0
-                            ? theme.colors.danger
-                            : theme.colors.textMuted,
-                      },
-                    ]}
-                  >
+                  <Text style={[styles.bal, { color: balColor }]}>
                     {formatINR(Math.abs(bal))}
                   </Text>
                   <Text style={styles.sub}>
-                    {bal > 0 ? 'To Receive' : bal < 0 ? 'To Pay' : 'Settled'}
+                    {bal > 0
+                      ? p.type === 'SUPPLIER'
+                        ? 'Advance / To Receive'
+                        : 'To Receive'
+                      : bal < 0
+                        ? p.type === 'SUPPLIER'
+                          ? 'To Pay'
+                          : 'Credit / To Pay'
+                        : 'Settled'}
                   </Text>
                   {bal !== 0 && (
                     <TouchableOpacity
