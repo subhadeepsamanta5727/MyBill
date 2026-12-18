@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Linking,
+  Modal,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -14,7 +16,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery } from '@tanstack/react-query';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
-import { IndianRupee, Pencil, Receipt, Share2 } from 'lucide-react-native';
+import { IndianRupee, MessageCircle, Pencil, Printer, Receipt, Share2, X } from 'lucide-react-native';
 import { apiFetch } from '../api/client';
 import { DateFilterBar } from '../components/DateFilterBar';
 import { InvoiceDetailModal } from '../components/InvoiceDetailModal';
@@ -160,6 +162,7 @@ export function PartyLedgerScreen() {
   const [quickPayOpen, setQuickPayOpen] = useState(false);
   const [payLaterOpen, setPayLaterOpen] = useState(false);
   const [previewInvoice, setPreviewInvoice] = useState<InvoiceRecord | null>(null);
+  const [pdfMenuOpen, setPdfMenuOpen] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [datePreset, setDatePreset] = useState<DateFilterPreset>('ALL');
   const [page, setPage] = useState(1);
@@ -198,41 +201,68 @@ export function PartyLedgerScreen() {
     setPayLaterOpen(true);
   }
 
-  async function handleSharePdf() {
+  async function handleSaveOrPrintPdf() {
     if (!ledgerQuery.data || pdfBusy) return;
     setPdfBusy(true);
-    let html = '';
     try {
-      html = buildLedgerPdfHtml(party, ledgerQuery.data, profileQuery.data);
+      const html = buildLedgerPdfHtml(party, ledgerQuery.data, profileQuery.data);
+      setPdfMenuOpen(false);
+      await Print.printAsync({ html, width: 595, height: 842 });
+    } catch (err) {
+      Alert.alert('PDF Error', err instanceof Error ? err.message : 'Unable to print/save PDF');
+    } finally {
+      setPdfBusy(false);
+    }
+  }
+
+  function buildWhatsAppStatementUrl(): string {
+    const tradeName = profileQuery.data?.tradeName || 'MyBill';
+    const opening = formatINR(summary?.openingBalancePaise ?? 0, true);
+    const debit = formatINR(summary?.totalDebitPaise ?? 0);
+    const credit = formatINR(summary?.totalCreditPaise ?? 0);
+    const closing = formatINR(liveClosingBalancePaise, true);
+    const msg =
+      `*${tradeName} — Party Statement*\n` +
+      `Party: *${party.name}*\n` +
+      `Period: ${datePreset}\n` +
+      `Opening: ${opening}\n` +
+      `Debit (+): ${debit}\n` +
+      `Credit (-): ${credit}\n` +
+      `Closing Balance: *${closing}*`;
+    const digits = (party.phone ?? '').replace(/\D/g, '');
+    const waTarget = digits.length === 10 ? `91${digits}` : digits.length >= 11 ? digits : '';
+    return waTarget
+      ? `https://wa.me/${waTarget}?text=${encodeURIComponent(msg)}`
+      : `https://wa.me/?text=${encodeURIComponent(msg)}`;
+  }
+
+  async function handleShareWhatsApp() {
+    if (!ledgerQuery.data || pdfBusy) return;
+    setPdfBusy(true);
+    try {
+      const html = buildLedgerPdfHtml(party, ledgerQuery.data, profileQuery.data);
       const { uri } = await Print.printToFileAsync({
         html,
         width: 595,
         height: 842,
       });
       if (await Sharing.isAvailableAsync()) {
+        setPdfMenuOpen(false);
         await Sharing.shareAsync(uri, {
           mimeType: 'application/pdf',
           UTI: 'com.adobe.pdf',
           dialogTitle: `${party.name || 'Party'} Statement`,
         });
-      } else {
-        await Print.printAsync({ html, width: 595, height: 842 });
+        return;
       }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to export PDF';
-      Alert.alert('PDF Share Error', msg, [
-        { text: 'OK', style: 'cancel' },
-        ...(html
-          ? [
-              {
-                text: 'Print / Save PDF',
-                onPress: () => {
-                  void Print.printAsync({ html, width: 595, height: 842 }).catch(() => undefined);
-                },
-              },
-            ]
-          : []),
-      ]);
+      throw new Error('File sharing unavailable');
+    } catch {
+      setPdfMenuOpen(false);
+      try {
+        await Linking.openURL(buildWhatsAppStatementUrl());
+      } catch {
+        Alert.alert('WhatsApp Unavailable', 'Could not open WhatsApp on this device.');
+      }
     } finally {
       setPdfBusy(false);
     }
@@ -271,12 +301,12 @@ export function PartyLedgerScreen() {
             </View>
           </View>
           <TouchableOpacity
-            onPress={() => void handleSharePdf()}
-            disabled={!ledgerQuery.data || pdfBusy}
-            style={[styles.pdfBtn, (!ledgerQuery.data || pdfBusy) && { opacity: 0.55 }]}
+            onPress={() => setPdfMenuOpen(true)}
+            disabled={!ledgerQuery.data}
+            style={[styles.pdfBtn, !ledgerQuery.data && { opacity: 0.55 }]}
           >
             <Share2 size={14} color="#fff" />
-            <Text style={styles.pdfBtnText}>{pdfBusy ? 'PDF...' : 'PDF'}</Text>
+            <Text style={styles.pdfBtnText}>PDF</Text>
           </TouchableOpacity>
         </View>
 
@@ -511,6 +541,59 @@ export function PartyLedgerScreen() {
         onClose={() => setPreviewInvoice(null)}
         onInvoiceUpdated={(updated) => setPreviewInvoice(updated)}
       />
+
+      <Modal
+        visible={pdfMenuOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPdfMenuOpen(false)}
+      >
+        <View
+          style={[
+            styles.pdfMenuOverlay,
+            {
+              paddingTop: Math.max(insets.top, 16),
+              paddingBottom: Math.max(insets.bottom, 16),
+            },
+          ]}
+        >
+          <View style={styles.pdfMenuCard}>
+            <View style={styles.pdfMenuHead}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.pdfMenuTitle}>Statement PDF</Text>
+                <Text style={styles.pdfMenuSub} numberOfLines={1}>
+                  {party.name}
+                </Text>
+              </View>
+              <TouchableOpacity onPress={() => setPdfMenuOpen(false)} hitSlop={8}>
+                <X size={20} color={theme.colors.text} />
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.pdfMenuActions}>
+              <TouchableOpacity
+                onPress={() => void handleSaveOrPrintPdf()}
+                disabled={pdfBusy}
+                style={[styles.pdfMenuBtn, styles.pdfSavePrintBtn, pdfBusy && { opacity: 0.6 }]}
+                activeOpacity={0.85}
+              >
+                <Printer size={18} color="#fff" />
+                <Text style={styles.pdfMenuBtnText}>Save / Print PDF</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => void handleShareWhatsApp()}
+                disabled={pdfBusy}
+                style={[styles.pdfMenuBtn, styles.pdfWaBtn, pdfBusy && { opacity: 0.6 }]}
+                activeOpacity={0.85}
+              >
+                <MessageCircle size={18} color="#fff" />
+                <Text style={styles.pdfMenuBtnText}>Share in WhatsApp</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </ScrollView>
   );
 }
@@ -681,4 +764,36 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     marginTop: 2,
   },
+  pdfMenuOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.48)',
+    justifyContent: 'center',
+    padding: 18,
+  },
+  pdfMenuCard: {
+    backgroundColor: '#fff',
+    borderRadius: 16,
+    padding: 16,
+  },
+  pdfMenuHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    marginBottom: 14,
+  },
+  pdfMenuTitle: { fontSize: 16, fontWeight: '900', color: theme.colors.text },
+  pdfMenuSub: { fontSize: 12, color: theme.colors.textMuted, marginTop: 2 },
+  pdfMenuActions: { gap: 10 },
+  pdfMenuBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 13,
+    borderRadius: 12,
+  },
+  pdfSavePrintBtn: { backgroundColor: theme.colors.primary },
+  pdfWaBtn: { backgroundColor: '#16a34a' },
+  pdfMenuBtnText: { color: '#fff', fontSize: 14, fontWeight: '800' },
 });
