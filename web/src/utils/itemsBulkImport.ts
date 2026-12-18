@@ -29,6 +29,13 @@ export interface ParsedBulkItemPayload {
   isActive: boolean;
 }
 
+export interface BulkImportParseResult {
+  items: ParsedBulkItemPayload[];
+  skippedRows: number;
+  autoSkuCount: number;
+  duplicateSkuCount: number;
+}
+
 const SAMPLE_HEADERS = [
   'Name',
   'Category',
@@ -75,9 +82,11 @@ type CanonicalField =
 
 const HEADER_ALIASES: Record<string, CanonicalField> = {
   name: 'name',
+  item: 'name',
   itemname: 'name',
   productname: 'name',
   product: 'name',
+  particulars: 'name',
   category: 'category',
   cat: 'category',
   itemcategory: 'category',
@@ -85,19 +94,24 @@ const HEADER_ALIASES: Record<string, CanonicalField> = {
   sku: 'sku',
   itemcode: 'sku',
   code: 'sku',
+  productcode: 'sku',
   barcode: 'barcode',
   ean: 'barcode',
   hsn: 'hsnCode',
   hsncode: 'hsnCode',
+  hsnsac: 'hsnCode',
   gst: 'gstRate',
   gstrate: 'gstRate',
   gstpct: 'gstRate',
   taxrate: 'gstRate',
+  tax: 'gstRate',
   taxincl: 'taxInclusive',
   taxinclusive: 'taxInclusive',
   inclusive: 'taxInclusive',
+  gstincl: 'taxInclusive',
   baseunit: 'baseUnit',
   unit: 'baseUnit',
+  units: 'baseUnit',
   uom: 'baseUnit',
   secunit: 'secondaryUnit',
   secondaryunit: 'secondaryUnit',
@@ -106,6 +120,7 @@ const HEADER_ALIASES: Record<string, CanonicalField> = {
   conversionfactor: 'conversionFactor',
   mrp: 'mrp',
   mrpinr: 'mrp',
+  mrpprice: 'mrp',
   selldisc: 'saleDisc',
   selldiscpct: 'saleDisc',
   selldiscount: 'saleDisc',
@@ -115,7 +130,10 @@ const HEADER_ALIASES: Record<string, CanonicalField> = {
   saleprice: 'salePrice',
   saleinr: 'salePrice',
   sellingprice: 'salePrice',
+  sellingrate: 'salePrice',
   sellprice: 'salePrice',
+  rate: 'salePrice',
+  price: 'salePrice',
   purdisc: 'purDisc',
   purdiscpct: 'purDisc',
   purdiscount: 'purDisc',
@@ -124,16 +142,23 @@ const HEADER_ALIASES: Record<string, CanonicalField> = {
   purchasediscount: 'purDisc',
   purinr: 'purPrice',
   costprice: 'purPrice',
+  costrate: 'purPrice',
   purchaseprice: 'purPrice',
+  purchaserate: 'purPrice',
+  buyingprice: 'purPrice',
   purprice: 'purPrice',
   cost: 'purPrice',
   stock: 'stock',
   currentstock: 'stock',
   openingstock: 'stock',
+  openingqty: 'stock',
+  balanceqty: 'stock',
   qty: 'stock',
   lowstock: 'lowStock',
   lowstockalert: 'lowStock',
   lowstockthreshold: 'lowStock',
+  minstock: 'lowStock',
+  reorderlevel: 'lowStock',
 };
 
 function normalizeHeader(raw: string): string {
@@ -143,19 +168,40 @@ function normalizeHeader(raw: string): string {
 function parseBoolFlag(raw: string | undefined): boolean {
   if (!raw) return false;
   const v = raw.trim().toLowerCase();
-  return v === 'true' || v === 'yes' || v === 'y' || v === '1' || v === 'incl';
+  return v === 'true' || v === 'yes' || v === 'y' || v === '1' || v === 'incl' || v === 'inclusive';
 }
 
 function parseNumber(raw: string | undefined): number {
   if (!raw) return Number.NaN;
-  const cleaned = raw.replace(/[₹,\s%]/g, '');
-  const num = Number.parseFloat(cleaned);
+  const cleaned = raw.replace(/[₹,\s]/g, '');
+  const match = cleaned.match(/-?\d+(?:\.\d+)?/);
+  if (!match) return Number.NaN;
+  const num = Number.parseFloat(match[0]);
   return Number.isFinite(num) ? num : Number.NaN;
 }
 
 function normalizeGst(raw: string | undefined): GstRate {
-  const n = Math.round(parseNumber(raw));
-  return (GST_RATES as readonly number[]).includes(n) ? (n as GstRate) : 18;
+  const parsed = parseNumber(raw);
+  if (!Number.isFinite(parsed)) return 18;
+  // Handle Excel percentage decimal storage (e.g. 0.05 -> 5, 0.18 -> 18, 0.4 -> 40)
+  const scaled = parsed > 0 && parsed < 1 ? Math.round(parsed * 100) : Math.round(parsed);
+  return (GST_RATES as readonly number[]).includes(scaled) ? (scaled as GstRate) : 18;
+}
+
+function buildAutoSku(name: string, rowIndex: number, usedSkus: Set<string>): string {
+  const slug = name
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 10);
+  const prefix = slug || 'ITEM';
+  let seq = rowIndex + 1;
+  let candidate = `${prefix}-${String(seq).padStart(3, '0')}`;
+  while (usedSkus.has(candidate)) {
+    seq += 1;
+    candidate = `${prefix}-${String(seq).padStart(3, '0')}`;
+  }
+  return candidate;
 }
 
 /** Parses CSV text (handles UTF-8 BOM, quoted commas, and escaped quotes). */
@@ -205,50 +251,108 @@ export function parseCsvToGrid(text: string): string[][] {
   return rows;
 }
 
-function extractExcelCellText(val: unknown): string {
-  if (val === null || val === undefined) return '';
-  if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
-    return String(val).trim();
+function formatNumberWithNumFmt(num: number, numFmt?: string): string {
+  if (!Number.isFinite(num)) return '';
+  // Excel percentage cells store 18% as 0.18 with numFmt like "0%" or "0.00%"
+  if (numFmt && numFmt.includes('%') && Math.abs(num) <= 1.0001) {
+    const pct = Number((num * 100).toFixed(4));
+    return String(pct);
   }
+  return String(num);
+}
+
+function extractExcelCellText(val: unknown, numFmt?: string): string {
+  if (val === null || val === undefined) return '';
+  if (typeof val === 'number') return formatNumberWithNumFmt(val, numFmt);
+  if (typeof val === 'string' || typeof val === 'boolean') return String(val).trim();
   if (val instanceof Date) return val.toISOString();
   if (typeof val === 'object') {
     const obj = val as Record<string, unknown>;
+    if ('error' in obj && obj.error !== undefined) return '';
     if (obj.result !== undefined && obj.result !== null) {
-      return extractExcelCellText(obj.result);
+      return extractExcelCellText(obj.result, numFmt);
+    }
+    if ('formula' in obj || 'sharedFormula' in obj) {
+      // Formula without cached result -> avoid "[object Object]"
+      return '';
     }
     if (Array.isArray(obj.richText)) {
       return obj.richText.map((part) => String((part as { text?: string }).text ?? '')).join('').trim();
     }
     if (typeof obj.text === 'string') return obj.text.trim();
+    if (obj.text && typeof obj.text === 'object') {
+      return extractExcelCellText(obj.text, numFmt);
+    }
   }
-  return String(val).trim();
+  return '';
 }
 
-/** Maps parsed table rows (with optional header row) into structured item payloads. */
-export function mapTabularRowsToItems(grid: string[][]): ParsedBulkItemPayload[] {
-  if (grid.length === 0) return [];
-
-  const headerMap = new Map<CanonicalField, number>();
-  grid[0].forEach((cell, idx) => {
-    const field = HEADER_ALIASES[normalizeHeader(cell)];
-    if (field && !headerMap.has(field)) {
-      headerMap.set(field, idx);
+function detectHeaderRow(grid: string[][]): {
+  headerRowIdx: number;
+  headerMap: Map<CanonicalField, number>;
+} {
+  const maxScan = Math.min(grid.length, 10);
+  for (let rowIdx = 0; rowIdx < maxScan; rowIdx += 1) {
+    const candidateMap = new Map<CanonicalField, number>();
+    grid[rowIdx].forEach((cell, colIdx) => {
+      const field = HEADER_ALIASES[normalizeHeader(cell)];
+      if (field && !candidateMap.has(field)) {
+        candidateMap.set(field, colIdx);
+      }
+    });
+    const hasNameAndField =
+      candidateMap.has('name') &&
+      (candidateMap.has('sku') ||
+        candidateMap.has('salePrice') ||
+        candidateMap.has('mrp') ||
+        candidateMap.has('purPrice') ||
+        candidateMap.has('gstRate') ||
+        candidateMap.has('stock'));
+    if (hasNameAndField) {
+      return { headerRowIdx: rowIdx, headerMap: candidateMap };
     }
-  });
+  }
+  return { headerRowIdx: -1, headerMap: new Map<CanonicalField, number>() };
+}
 
-  const hasHeader = headerMap.has('name') && headerMap.has('sku');
-  const dataRows = hasHeader ? grid.slice(1) : grid;
+/** Maps parsed table rows into validated item payloads plus import diagnostics. */
+export function mapTabularRowsDetailed(grid: string[][]): BulkImportParseResult {
+  if (grid.length === 0) {
+    return { items: [], skippedRows: 0, autoSkuCount: 0, duplicateSkuCount: 0 };
+  }
 
-  const parsed: ParsedBulkItemPayload[] = [];
-  for (const r of dataRows) {
+  const { headerRowIdx, headerMap } = detectHeaderRow(grid);
+  const hasHeader = headerRowIdx >= 0;
+  const dataRows = hasHeader ? grid.slice(headerRowIdx + 1) : grid;
+
+  const bySku = new Map<string, ParsedBulkItemPayload>();
+  const usedSkus = new Set<string>();
+  let skippedRows = 0;
+  let autoSkuCount = 0;
+  let duplicateSkuCount = 0;
+
+  dataRows.forEach((r, rowOffset) => {
     const getByHeader = (f: CanonicalField): string => {
       const idx = headerMap.get(f);
       return idx !== undefined ? r[idx] ?? '' : '';
     };
 
     const name = (hasHeader ? getByHeader('name') : r[0] ?? '').trim();
-    const skuRaw = (hasHeader ? getByHeader('sku') : r[1] ?? '').trim().toUpperCase();
-    if (!name || !skuRaw || name.toLowerCase() === 'name') continue;
+    if (!name || HEADER_ALIASES[normalizeHeader(name)] === 'name') {
+      if (r.some((c) => c.trim().length > 0)) skippedRows += 1;
+      return;
+    }
+
+    let skuRaw = (hasHeader ? getByHeader('sku') : r[1] ?? '').trim().toUpperCase();
+    if (!skuRaw) {
+      if (!hasHeader) {
+        skippedRows += 1;
+        return;
+      }
+      skuRaw = buildAutoSku(name, rowOffset, usedSkus);
+      autoSkuCount += 1;
+    }
+    usedSkus.add(skuRaw);
 
     let category = '';
     let barcode = '';
@@ -268,17 +372,17 @@ export function mapTabularRowsToItems(grid: string[][]): ParsedBulkItemPayload[]
 
     if (hasHeader) {
       category = getByHeader('category').trim();
-      barcode = getByHeader('barcode');
-      hsnCode = getByHeader('hsnCode');
+      barcode = getByHeader('barcode').trim();
+      hsnCode = getByHeader('hsnCode').trim();
       gstRate = normalizeGst(getByHeader('gstRate'));
       taxInclusive = parseBoolFlag(getByHeader('taxInclusive'));
-      baseUnit = (getByHeader('baseUnit') || 'PCS').toUpperCase();
-      secondaryUnit = getByHeader('secondaryUnit').toUpperCase();
+      baseUnit = (getByHeader('baseUnit').trim() || 'PCS').toUpperCase();
+      secondaryUnit = getByHeader('secondaryUnit').trim().toUpperCase();
       const convNum = parseNumber(getByHeader('conversionFactor'));
-      conversionFactor = convNum > 0 ? convNum : 1;
+      conversionFactor = Number.isFinite(convNum) && convNum > 0 ? convNum : 1;
 
       const mrpNum = parseNumber(getByHeader('mrp'));
-      mrpPaise = Number.isFinite(mrpNum) && mrpNum > 0 ? rupeesToPaise(mrpNum) : 0;
+      mrpPaise = Number.isFinite(mrpNum) && mrpNum > 0 ? Math.max(0, Math.round(rupeesToPaise(mrpNum))) : 0;
 
       saleDiscInput = parseNumber(getByHeader('saleDisc'));
       salePriceInput = parseNumber(getByHeader('salePrice'));
@@ -290,18 +394,17 @@ export function mapTabularRowsToItems(grid: string[][]): ParsedBulkItemPayload[]
       const lowNum = parseNumber(getByHeader('lowStock'));
       lowStockThresholdBase = Number.isFinite(lowNum) && lowNum >= 0 ? lowNum : 5;
     } else {
-      // Positional layout: 12-col includes MRPINR at index 8; 11-col legacy puts SaleINR at index 8
-      barcode = r[2] ?? '';
-      hsnCode = r[3] ?? '';
+      barcode = (r[2] ?? '').trim();
+      hsnCode = (r[3] ?? '').trim();
       gstRate = normalizeGst(r[4]);
-      baseUnit = (r[5] || 'PCS').toUpperCase();
-      secondaryUnit = (r[6] || '').toUpperCase();
+      baseUnit = ((r[5] ?? '').trim() || 'PCS').toUpperCase();
+      secondaryUnit = (r[6] ?? '').trim().toUpperCase();
       const convNum = parseNumber(r[7]);
-      conversionFactor = convNum > 0 ? convNum : 1;
+      conversionFactor = Number.isFinite(convNum) && convNum > 0 ? convNum : 1;
 
       const hasMrpCol = r.length >= 12;
       const mrpNum = hasMrpCol ? parseNumber(r[8]) : 0;
-      mrpPaise = Number.isFinite(mrpNum) && mrpNum > 0 ? rupeesToPaise(mrpNum) : 0;
+      mrpPaise = Number.isFinite(mrpNum) && mrpNum > 0 ? Math.max(0, Math.round(rupeesToPaise(mrpNum))) : 0;
       salePriceInput = parseNumber(hasMrpCol ? r[9] : r[8]);
       purPriceInput = parseNumber(hasMrpCol ? r[10] : r[9]);
       const stockNum = parseNumber(hasMrpCol ? r[11] : r[10]);
@@ -312,12 +415,12 @@ export function mapTabularRowsToItems(grid: string[][]): ParsedBulkItemPayload[]
     let salePricePaise = 0;
     let saleDiscountPercent = 0;
     if (Number.isFinite(salePriceInput) && salePriceInput >= 0) {
-      salePricePaise = rupeesToPaise(salePriceInput);
+      salePricePaise = Math.max(0, Math.round(rupeesToPaise(salePriceInput)));
       saleDiscountPercent =
-        mrpPaise > 0 ? calcDiscountPercentFromMrpAndPrice(mrpPaise, salePricePaise) : 0;
+        mrpPaise > 0 ? clampDiscountPercent(calcDiscountPercentFromMrpAndPrice(mrpPaise, salePricePaise)) : 0;
     } else if (mrpPaise > 0 && Number.isFinite(saleDiscInput)) {
       saleDiscountPercent = clampDiscountPercent(saleDiscInput);
-      salePricePaise = calcPriceFromMrpAndDiscount(mrpPaise, saleDiscountPercent);
+      salePricePaise = Math.max(0, Math.round(calcPriceFromMrpAndDiscount(mrpPaise, saleDiscountPercent)));
     } else if (mrpPaise > 0) {
       salePricePaise = mrpPaise;
     }
@@ -326,15 +429,23 @@ export function mapTabularRowsToItems(grid: string[][]): ParsedBulkItemPayload[]
     let purchasePricePaise = 0;
     let purchaseDiscountPercent = 0;
     if (Number.isFinite(purPriceInput) && purPriceInput >= 0) {
-      purchasePricePaise = rupeesToPaise(purPriceInput);
+      purchasePricePaise = Math.max(0, Math.round(rupeesToPaise(purPriceInput)));
       purchaseDiscountPercent =
-        mrpPaise > 0 ? calcDiscountPercentFromMrpAndPrice(mrpPaise, purchasePricePaise) : 0;
+        mrpPaise > 0
+          ? clampDiscountPercent(calcDiscountPercentFromMrpAndPrice(mrpPaise, purchasePricePaise))
+          : 0;
     } else if (mrpPaise > 0 && Number.isFinite(purDiscInput)) {
       purchaseDiscountPercent = clampDiscountPercent(purDiscInput);
-      purchasePricePaise = calcPriceFromMrpAndDiscount(mrpPaise, purchaseDiscountPercent);
+      purchasePricePaise = Math.max(
+        0,
+        Math.round(calcPriceFromMrpAndDiscount(mrpPaise, purchaseDiscountPercent))
+      );
     }
 
-    parsed.push({
+    if (bySku.has(skuRaw)) {
+      duplicateSkuCount += 1;
+    }
+    bySku.set(skuRaw, {
       name,
       category,
       sku: skuRaw,
@@ -342,7 +453,7 @@ export function mapTabularRowsToItems(grid: string[][]): ParsedBulkItemPayload[]
       hsnCode,
       gstRate,
       taxInclusive,
-      baseUnit,
+      baseUnit: baseUnit || 'PCS',
       secondaryUnit,
       conversionFactor,
       mrpPaise,
@@ -354,39 +465,61 @@ export function mapTabularRowsToItems(grid: string[][]): ParsedBulkItemPayload[]
       lowStockThresholdBase,
       isActive: true,
     });
-  }
+  });
 
-  return parsed;
+  return {
+    items: Array.from(bySku.values()),
+    skippedRows,
+    autoSkuCount,
+    duplicateSkuCount,
+  };
 }
 
-/** Parses an uploaded .xlsx or .csv file into bulk item payloads. */
-export async function parseItemsUploadFile(file: File): Promise<ParsedBulkItemPayload[]> {
+/** Maps parsed table rows (with optional header row) into structured item payloads. */
+export function mapTabularRowsToItems(grid: string[][]): ParsedBulkItemPayload[] {
+  return mapTabularRowsDetailed(grid).items;
+}
+
+/** Parses an uploaded .xlsx or .csv file into bulk item payloads and diagnostics. */
+export async function parseItemsUploadFileDetailed(file: File): Promise<BulkImportParseResult> {
   const lower = file.name.toLowerCase();
   if (lower.endsWith('.csv')) {
     const text = await file.text();
-    return mapTabularRowsToItems(parseCsvToGrid(text));
+    return mapTabularRowsDetailed(parseCsvToGrid(text));
+  }
+
+  if (lower.endsWith('.xls')) {
+    throw new Error('Legacy .xls format is not supported. Please save the sheet as .xlsx or .csv in Excel.');
   }
 
   if (lower.endsWith('.xlsx')) {
     const buffer = await file.arrayBuffer();
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(buffer);
-    const sheet = wb.worksheets[0];
+    const sheet = wb.worksheets.find((ws) => ws.actualRowCount > 0) ?? wb.worksheets[0];
     if (!sheet) throw new Error('Excel workbook contains no worksheets');
 
+    const sheetMaxCol = Math.max(sheet.columnCount || 0, 1);
     const grid: string[][] = [];
     sheet.eachRow({ includeEmpty: false }, (excelRow) => {
       const cells: string[] = [];
-      const maxCol = excelRow.cellCount;
+      const maxCol = Math.max(excelRow.cellCount || 0, sheetMaxCol);
       for (let c = 1; c <= maxCol; c += 1) {
-        cells.push(extractExcelCellText(excelRow.getCell(c).value));
+        const cell = excelRow.getCell(c);
+        cells.push(extractExcelCellText(cell.value, cell.numFmt));
       }
       if (cells.some((v) => v.length > 0)) grid.push(cells);
     });
-    return mapTabularRowsToItems(grid);
+    return mapTabularRowsDetailed(grid);
   }
 
   throw new Error('Unsupported file type. Please upload an .xlsx or .csv file.');
+}
+
+/** Parses an uploaded .xlsx or .csv file into bulk item payloads. */
+export async function parseItemsUploadFile(file: File): Promise<ParsedBulkItemPayload[]> {
+  const res = await parseItemsUploadFileDetailed(file);
+  return res.items;
 }
 
 /** Downloads a formatted sample .xlsx template for Excel bulk upload. */

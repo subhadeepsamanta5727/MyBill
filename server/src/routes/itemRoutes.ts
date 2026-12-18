@@ -170,63 +170,98 @@ itemRouter.patch('/:id', requireAuth, async (req, res, next) => {
 
 itemRouter.post('/bulk', requireAuth, async (req, res, next) => {
   try {
-    const rows = z.array(itemInputSchema).min(1).parse(req.body.rows ?? req.body);
+    const rawRows = z.array(itemInputSchema).min(1).parse(req.body.rows ?? req.body);
+
+    // Deduplicate identical SKUs within the payload (last row wins) so duplicate rows never cause E11000.
+    const dedupMap = new Map<string, (typeof rawRows)[number]>();
+    for (const row of rawRows) {
+      const sku = row.sku.trim().toUpperCase();
+      dedupMap.set(sku, { ...row, sku });
+    }
+    const rows = Array.from(dedupMap.values());
+    const skus = rows.map((r) => r.sku);
+
     const result = await withDbTransaction(async (session) => {
       const opts = sessionOpts(session);
+      const existingDocs = await Item.find({ sku: { $in: skus } }, null, opts).lean();
+      const existingBySku = new Map(existingDocs.map((doc) => [doc.sku.toUpperCase(), doc]));
+
       let created = 0;
       let updated = 0;
+      const bulkOps: Parameters<typeof Item.bulkWrite>[0] = [];
+      const newDocs: Array<(typeof rows)[number]> = [];
+      const stockEntries: Array<{
+        itemId: unknown;
+        itemName: string;
+        sku: string;
+        refType: 'OPENING' | 'ADJUSTMENT';
+        refId: unknown;
+        refNumber: string;
+        baseQtyDelta: number;
+        balanceAfterBase: number;
+        unitCostPaise: number;
+        note: string;
+      }> = [];
 
       for (const row of rows) {
-        const sku = row.sku.toUpperCase();
-        const existing = await Item.findOne({ sku }, null, opts);
+        const existing = existingBySku.get(row.sku);
         if (existing) {
           const prevStock = existing.currentStockBase;
-          Object.assign(existing, { ...row, sku });
-          await existing.save(opts);
+          bulkOps.push({
+            updateOne: {
+              filter: { _id: existing._id },
+              update: { $set: row },
+            },
+          });
           if (row.currentStockBase !== prevStock) {
-            await StockLedger.create(
-              [
-                {
-                  itemId: existing._id,
-                  itemName: existing.name,
-                  sku: existing.sku,
-                  refType: 'ADJUSTMENT',
-                  refId: existing._id,
-                  refNumber: 'TSV-PASTE',
-                  baseQtyDelta: roundQty(existing.currentStockBase - prevStock),
-                  balanceAfterBase: existing.currentStockBase,
-                  unitCostPaise: existing.purchasePricePaise,
-                  note: 'Bulk paste stock update',
-                },
-              ],
-              opts
-            );
+            stockEntries.push({
+              itemId: existing._id,
+              itemName: row.name,
+              sku: row.sku,
+              refType: 'ADJUSTMENT',
+              refId: existing._id,
+              refNumber: 'BULK-UPLOAD',
+              baseQtyDelta: roundQty(row.currentStockBase - prevStock),
+              balanceAfterBase: row.currentStockBase,
+              unitCostPaise: row.purchasePricePaise,
+              note: 'Bulk upload stock update',
+            });
           }
           updated += 1;
         } else {
-          const [item] = await Item.create([{ ...row, sku }], opts);
-          if (item.currentStockBase !== 0) {
-            await StockLedger.create(
-              [
-                {
-                  itemId: item._id,
-                  itemName: item.name,
-                  sku: item.sku,
-                  refType: 'OPENING',
-                  refId: item._id,
-                  refNumber: 'TSV-PASTE',
-                  baseQtyDelta: item.currentStockBase,
-                  balanceAfterBase: item.currentStockBase,
-                  unitCostPaise: item.purchasePricePaise,
-                  note: 'Opening stock via bulk paste',
-                },
-              ],
-              opts
-            );
-          }
+          newDocs.push(row);
           created += 1;
         }
       }
+
+      if (bulkOps.length > 0) {
+        await Item.bulkWrite(bulkOps, opts);
+      }
+
+      if (newDocs.length > 0) {
+        const inserted = await Item.insertMany(newDocs, opts);
+        for (const item of inserted) {
+          if (item.currentStockBase !== 0) {
+            stockEntries.push({
+              itemId: item._id,
+              itemName: item.name,
+              sku: item.sku,
+              refType: 'OPENING',
+              refId: item._id,
+              refNumber: 'BULK-UPLOAD',
+              baseQtyDelta: item.currentStockBase,
+              balanceAfterBase: item.currentStockBase,
+              unitCostPaise: item.purchasePricePaise,
+              note: 'Opening stock via bulk upload',
+            });
+          }
+        }
+      }
+
+      if (stockEntries.length > 0) {
+        await StockLedger.insertMany(stockEntries, opts);
+      }
+
       return { created, updated };
     });
 

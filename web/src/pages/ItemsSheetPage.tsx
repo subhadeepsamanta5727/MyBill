@@ -38,9 +38,22 @@ import {
   downloadSampleItemsCsv,
   downloadSampleItemsExcel,
   mapTabularRowsToItems,
-  parseItemsUploadFile,
+  parseItemsUploadFileDetailed,
+  type BulkImportParseResult,
   type ParsedBulkItemPayload,
 } from '../utils/itemsBulkImport';
+
+const UPLOAD_BATCH_SIZE = 50;
+
+interface UploadProgressState {
+  phase: 'PARSING' | 'UPLOADING' | 'DONE';
+  processed: number;
+  total: number;
+  created: number;
+  updated: number;
+  batch: number;
+  totalBatches: number;
+}
 
 interface StockLedgerRow {
   _id: string;
@@ -120,7 +133,9 @@ export function ItemsSheetPage() {
   const [showImportModal, setShowImportModal] = useState(false);
   const [importFilename, setImportFilename] = useState('');
   const [importRows, setImportRows] = useState<ParsedBulkItemPayload[]>([]);
+  const [importStats, setImportStats] = useState<Omit<BulkImportParseResult, 'items'> | null>(null);
   const [importError, setImportError] = useState('');
+  const [uploadProgress, setUploadProgress] = useState<UploadProgressState | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [adjustItem, setAdjustItem] = useState<ItemRecord | null>(null);
   const [ledgerItem, setLedgerItem] = useState<ItemRecord | null>(null);
@@ -365,39 +380,142 @@ export function ItemsSheetPage() {
     onError: (err: Error) => notify(`Paste Error: ${err.message}`),
   });
 
-  const bulkFileImportMutation = useMutation({
-    mutationFn: (rows: ParsedBulkItemPayload[]) =>
-      apiFetch<{ created: number; updated: number }>('/api/items/bulk', {
-        method: 'POST',
-        body: JSON.stringify({ rows }),
-      }),
-    onSuccess: (res) => {
-      qc.invalidateQueries({ queryKey: ['items'] });
-      qc.invalidateQueries({ queryKey: ['categories'] });
-      qc.invalidateQueries({ queryKey: ['dashboard'] });
-      setShowImportModal(false);
-      setImportRows([]);
-      setImportFilename('');
-      setImportError('');
-      notify(`Uploaded: ${res.created} created, ${res.updated} updated`);
-    },
-    onError: (err: Error) => setImportError(err.message),
-  });
+  const isImportBusy =
+    uploadProgress?.phase === 'PARSING' || uploadProgress?.phase === 'UPLOADING';
+
+  const resetImportModalState = () => {
+    setImportRows([]);
+    setImportStats(null);
+    setImportFilename('');
+    setImportError('');
+    setUploadProgress(null);
+  };
+
+  const handleChunkedUpload = async (rows: ParsedBulkItemPayload[]) => {
+    if (rows.length === 0 || isImportBusy) return;
+    setImportError('');
+    const total = rows.length;
+    const totalBatches = Math.ceil(total / UPLOAD_BATCH_SIZE);
+    let processed = 0;
+    let totalCreated = 0;
+    let totalUpdated = 0;
+
+    setUploadProgress({
+      phase: 'UPLOADING',
+      processed: 0,
+      total,
+      created: 0,
+      updated: 0,
+      batch: 1,
+      totalBatches,
+    });
+
+    try {
+      for (let b = 0; b < totalBatches; b += 1) {
+        const start = b * UPLOAD_BATCH_SIZE;
+        const chunk = rows.slice(start, start + UPLOAD_BATCH_SIZE);
+        setUploadProgress({
+          phase: 'UPLOADING',
+          processed,
+          total,
+          created: totalCreated,
+          updated: totalUpdated,
+          batch: b + 1,
+          totalBatches,
+        });
+
+        const res = await apiFetch<{ created: number; updated: number }>('/api/items/bulk', {
+          method: 'POST',
+          body: JSON.stringify({ rows: chunk }),
+        });
+
+        processed += chunk.length;
+        totalCreated += res.created;
+        totalUpdated += res.updated;
+
+        setUploadProgress({
+          phase: 'UPLOADING',
+          processed,
+          total,
+          created: totalCreated,
+          updated: totalUpdated,
+          batch: b + 1,
+          totalBatches,
+        });
+      }
+
+      setUploadProgress({
+        phase: 'DONE',
+        processed: total,
+        total,
+        created: totalCreated,
+        updated: totalUpdated,
+        batch: totalBatches,
+        totalBatches,
+      });
+
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['items'] }),
+        qc.invalidateQueries({ queryKey: ['categories'] }),
+        qc.invalidateQueries({ queryKey: ['dashboard'] }),
+      ]);
+
+      setTimeout(() => {
+        setShowImportModal(false);
+        resetImportModalState();
+        notify(`Uploaded: ${totalCreated} created, ${totalUpdated} updated`);
+      }, 500);
+    } catch (err) {
+      if (processed > 0) {
+        void qc.invalidateQueries({ queryKey: ['items'] });
+        void qc.invalidateQueries({ queryKey: ['categories'] });
+        void qc.invalidateQueries({ queryKey: ['dashboard'] });
+      }
+      setUploadProgress(null);
+      const msg = err instanceof Error ? err.message : 'Bulk upload failed';
+      setImportError(
+        processed > 0
+          ? `Uploaded ${processed}/${total} items, then stopped: ${msg}`
+          : msg
+      );
+    }
+  };
 
   const handleUploadFileSelected = async (file?: File) => {
-    if (!file) return;
+    if (!file || isImportBusy) return;
     setImportError('');
+    setImportStats(null);
     setImportFilename(file.name);
+    setUploadProgress({
+      phase: 'PARSING',
+      processed: 0,
+      total: 0,
+      created: 0,
+      updated: 0,
+      batch: 0,
+      totalBatches: 0,
+    });
     try {
-      const parsed = await parseItemsUploadFile(file);
-      if (parsed.length === 0) {
+      const parsed = await parseItemsUploadFileDetailed(file);
+      setUploadProgress(null);
+      if (parsed.items.length === 0) {
         setImportRows([]);
-        setImportError('No valid item rows found (ensure Name and SKU columns are filled).');
+        setImportStats(null);
+        setImportError(
+          'No valid item rows found. Ensure your sheet has a Name column (and optionally SKU, SalePrice, MRP, Stock, GST).'
+        );
         return;
       }
-      setImportRows(parsed);
+      setImportRows(parsed.items);
+      setImportStats({
+        skippedRows: parsed.skippedRows,
+        autoSkuCount: parsed.autoSkuCount,
+        duplicateSkuCount: parsed.duplicateSkuCount,
+      });
     } catch (err) {
+      setUploadProgress(null);
       setImportRows([]);
+      setImportStats(null);
       setImportError(err instanceof Error ? err.message : 'Failed to read file');
     }
   };
@@ -830,7 +948,7 @@ export function ItemsSheetPage() {
           <button
             type="button"
             onClick={() => {
-              setImportError('');
+              resetImportModalState();
               setShowImportModal(true);
             }}
             className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50/70 px-3 py-2 text-xs font-bold text-red-700 hover:bg-red-100"
@@ -1336,8 +1454,9 @@ export function ItemsSheetPage() {
       <Modal
         open={showImportModal}
         onClose={() => {
+          if (isImportBusy) return;
           setShowImportModal(false);
-          setImportError('');
+          resetImportModalState();
         }}
         title="Bulk Upload Items (Excel / CSV)"
         subtitle="Upload an .xlsx or .csv sheet to create new items or update existing SKUs atomically"
@@ -1376,8 +1495,12 @@ export function ItemsSheetPage() {
               e.preventDefault();
               void handleUploadFileSelected(e.dataTransfer.files[0]);
             }}
-            onClick={() => fileInputRef.current?.click()}
-            className="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-red-200 bg-red-50/20 px-4 py-7 text-center transition hover:border-red-500 hover:bg-red-50/50"
+            onClick={() => {
+              if (!isImportBusy) fileInputRef.current?.click();
+            }}
+            className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-red-200 bg-red-50/20 px-4 py-7 text-center transition ${
+              isImportBusy ? 'cursor-not-allowed opacity-60' : 'hover:border-red-500 hover:bg-red-50/50'
+            }`}
           >
             <Upload className="mb-2 h-7 w-7 text-red-600" />
             <div className="text-sm font-bold text-neutral-900">
@@ -1390,7 +1513,8 @@ export function ItemsSheetPage() {
             <input
               ref={fileInputRef}
               type="file"
-              accept=".xlsx,.csv"
+              accept=".xlsx,.xls,.csv"
+              disabled={isImportBusy}
               className="hidden"
               onChange={(e) => {
                 void handleUploadFileSelected(e.target.files?.[0]);
@@ -1405,6 +1529,81 @@ export function ItemsSheetPage() {
             </div>
           )}
 
+          {importStats &&
+            (importStats.autoSkuCount > 0 ||
+              importStats.duplicateSkuCount > 0 ||
+              importStats.skippedRows > 0) && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-900">
+                {[
+                  importStats.autoSkuCount > 0
+                    ? `Auto-generated SKUs for ${importStats.autoSkuCount} row(s)`
+                    : '',
+                  importStats.duplicateSkuCount > 0
+                    ? `Merged ${importStats.duplicateSkuCount} duplicate SKU row(s)`
+                    : '',
+                  importStats.skippedRows > 0
+                    ? `Skipped ${importStats.skippedRows} row(s) missing Item Name`
+                    : '',
+                ]
+                  .filter(Boolean)
+                  .join(' • ')}
+              </div>
+            )}
+
+          {uploadProgress && (
+            <div className="space-y-1.5 rounded-xl border border-red-200 bg-red-50/40 p-3">
+              <div className="flex items-center justify-between text-xs font-bold text-neutral-800">
+                <span>
+                  {uploadProgress.phase === 'PARSING'
+                    ? 'Reading & validating spreadsheet...'
+                    : uploadProgress.phase === 'DONE'
+                      ? `Upload complete — ${uploadProgress.created} created, ${uploadProgress.updated} updated`
+                      : `Uploading ${uploadProgress.processed} / ${uploadProgress.total} item(s) • Batch ${uploadProgress.batch} of ${uploadProgress.totalBatches}`}
+                </span>
+                <span className="tabular-nums text-red-700">
+                  {uploadProgress.phase === 'PARSING'
+                    ? '...'
+                    : uploadProgress.total > 0
+                      ? `${Math.round((uploadProgress.processed / uploadProgress.total) * 100)}%`
+                      : '0%'}
+                </span>
+              </div>
+              <div className="h-2.5 w-full overflow-hidden rounded-full bg-red-100">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    uploadProgress.phase === 'DONE'
+                      ? 'bg-emerald-600'
+                      : uploadProgress.phase === 'PARSING'
+                        ? 'w-1/3 animate-pulse bg-red-500'
+                        : 'bg-red-600'
+                  }`}
+                  style={
+                    uploadProgress.phase === 'PARSING'
+                      ? undefined
+                      : {
+                          width: `${
+                            uploadProgress.total > 0
+                              ? Math.min(100, Math.round((uploadProgress.processed / uploadProgress.total) * 100))
+                              : 0
+                          }%`,
+                        }
+                  }
+                />
+              </div>
+              {uploadProgress.phase !== 'PARSING' && (
+                <div className="flex items-center justify-between text-[11px] font-medium text-neutral-600 tabular-nums">
+                  <span>
+                    Created: <strong className="text-emerald-700">{uploadProgress.created}</strong> • Updated:{' '}
+                    <strong className="text-neutral-900">{uploadProgress.updated}</strong>
+                  </span>
+                  <span>
+                    {uploadProgress.processed} / {uploadProgress.total} rows
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
           {importRows.length > 0 && (
             <div className="space-y-2">
               <div className="flex items-center justify-between font-bold text-neutral-800">
@@ -1414,11 +1613,9 @@ export function ItemsSheetPage() {
                 </span>
                 <button
                   type="button"
-                  onClick={() => {
-                    setImportRows([]);
-                    setImportFilename('');
-                  }}
-                  className="text-red-600 hover:underline"
+                  disabled={isImportBusy}
+                  onClick={resetImportModalState}
+                  className="text-red-600 hover:underline disabled:opacity-40"
                 >
                   Clear File
                 </button>
@@ -1475,24 +1672,27 @@ export function ItemsSheetPage() {
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
+              disabled={isImportBusy}
               onClick={() => {
                 setShowImportModal(false);
-                setImportError('');
+                resetImportModalState();
               }}
-              className="rounded-lg border border-neutral-300 px-4 py-2 font-semibold text-neutral-700 hover:bg-neutral-50"
+              className="rounded-lg border border-neutral-300 px-4 py-2 font-semibold text-neutral-700 hover:bg-neutral-50 disabled:opacity-50"
             >
               Cancel
             </button>
             <button
               type="button"
-              disabled={importRows.length === 0 || bulkFileImportMutation.isPending}
-              onClick={() => bulkFileImportMutation.mutate(importRows)}
+              disabled={importRows.length === 0 || isImportBusy || uploadProgress?.phase === 'DONE'}
+              onClick={() => void handleChunkedUpload(importRows)}
               className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-4 py-2 font-bold text-white hover:bg-red-700 disabled:opacity-50"
             >
               <Upload className="h-3.5 w-3.5" />
-              {bulkFileImportMutation.isPending
-                ? 'Uploading...'
-                : `Upload ${importRows.length || ''} Item(s)`}
+              {uploadProgress?.phase === 'UPLOADING'
+                ? `Uploading (${uploadProgress.total > 0 ? Math.round((uploadProgress.processed / uploadProgress.total) * 100) : 0}%)...`
+                : uploadProgress?.phase === 'DONE'
+                  ? 'Uploaded (100%)'
+                  : `Upload ${importRows.length || ''} Item(s)`}
             </button>
           </div>
         </div>
