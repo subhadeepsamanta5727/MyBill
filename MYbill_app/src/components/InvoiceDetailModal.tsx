@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   Alert,
   Image,
+  Linking,
   Modal,
   ScrollView,
   StyleSheet,
@@ -14,7 +15,7 @@ import { useMutation } from '@tanstack/react-query';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import QRCode from 'react-native-qrcode-svg';
-import { Printer, QrCode, Share2, X } from 'lucide-react-native';
+import { MessageCircle, Printer, QrCode, Share2, X } from 'lucide-react-native';
 import { apiFetch, queryClient } from '../api/client';
 import { buildUpiUri, formatINR, type PrintFormat } from '../shared';
 import { theme } from '../theme';
@@ -144,6 +145,45 @@ export function InvoiceDetailModal({
       Alert.alert('Share Error', err instanceof Error ? err.message : 'Unable to generate PDF');
     }
   }
+
+  async function handleShareWhatsApp() {
+    if (!invoice) return;
+    const tradeName = invoice.sellerSnapshot?.tradeName || profile?.tradeName || 'MyBill';
+    const itemsText = invoice.isQuickSale
+      ? invoice.lines
+          .map((l) => `${l.itemName} (${l.enteredQty} x ${formatINR(l.unitPricePaise)} = ${formatINR(l.lineTotalPaise)})`)
+          .join(', ')
+      : invoice.lines.map((l) => `${l.itemName} x${l.enteredQty} ${l.unitLabel}`).join(', ');
+    const shareUpi =
+      invoice.invoiceType !== 'ESTIMATE' &&
+      invoice.invoiceType !== 'PURCHASE' &&
+      (invoice.sellerSnapshot?.upiId || profile?.upiId) &&
+      (invoice.balanceDuePaise > 0 || invoice.grandTotalPaise > 0)
+        ? buildUpiUri({
+            upiId: (invoice.sellerSnapshot?.upiId || profile?.upiId)!,
+            payeeName:
+              invoice.sellerSnapshot?.upiPayeeName || profile?.upiPayeeName || tradeName,
+            amountPaise:
+              invoice.balanceDuePaise > 0 ? invoice.balanceDuePaise : invoice.grandTotalPaise,
+            invoiceNumber: invoice.invoiceNumber,
+          })
+        : '';
+    const msg =
+      `*${tradeName}* (${invoice.invoiceNumber})\n` +
+      `Date: ${formatShortDate(invoice.invoiceDate)}\n` +
+      `Customer: ${invoice.customerSnapshot.name}\n` +
+      `Items: ${itemsText}\n` +
+      `Total: *${formatINR(invoice.grandTotalPaise)}*` +
+      (shareUpi ? `\nPay via UPI: ${shareUpi}` : '');
+    const waUrl = `https://wa.me/?text=${encodeURIComponent(msg)}`;
+    try {
+      await Linking.openURL(waUrl);
+    } catch {
+      Alert.alert('WhatsApp Unavailable', 'Could not open WhatsApp on this device.');
+    }
+  }
+
+  const thermalSizeLabel = profile?.thermalTheme === 'THERMAL_58MM_MINI' ? '58mm' : '80mm';
 
   return (
     <Modal
@@ -332,7 +372,7 @@ export function InvoiceDetailModal({
                     ]}
                   >
                     <Text style={[styles.formatPillText, active && { color: '#fff' }]}>
-                      {fmt === 'A4' ? 'A4 PDF' : 'Thermal'}
+                      {fmt === 'A4' ? 'Normal (A4)' : `Thermal (${thermalSizeLabel})`}
                     </Text>
                   </TouchableOpacity>
                 );
@@ -346,20 +386,27 @@ export function InvoiceDetailModal({
                 onPress={() => setCollectQrOpen(true)}
                 style={[styles.actionBtn, styles.outlineBtn]}
               >
-                <QrCode size={16} color={theme.colors.primary} />
+                <QrCode size={15} color={theme.colors.primary} />
                 <Text style={styles.outlineBtnText}>UPI QR</Text>
               </TouchableOpacity>
             )}
+            <TouchableOpacity
+              onPress={handleShareWhatsApp}
+              style={[styles.actionBtn, styles.waBtn]}
+            >
+              <MessageCircle size={15} color="#065f46" />
+              <Text style={styles.waBtnText}>WhatsApp</Text>
+            </TouchableOpacity>
             <TouchableOpacity onPress={handlePrint} style={[styles.actionBtn, styles.outlineBtn]}>
-              <Printer size={16} color={theme.colors.primary} />
+              <Printer size={15} color={theme.colors.primary} />
               <Text style={styles.outlineBtnText}>Print</Text>
             </TouchableOpacity>
             <TouchableOpacity
               onPress={handleSharePdf}
               style={[styles.actionBtn, { backgroundColor: accent }]}
             >
-              <Share2 size={16} color="#fff" />
-              <Text style={styles.primaryBtnText}>Share PDF</Text>
+              <Share2 size={15} color="#fff" />
+              <Text style={styles.primaryBtnText}>PDF</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -487,19 +534,28 @@ const styles = StyleSheet.create({
   formatPillText: { fontSize: 11, fontWeight: '800', color: theme.colors.text },
   actions: {
     flexDirection: 'row',
-    gap: 10,
+    flexWrap: 'wrap',
+    gap: 8,
     paddingHorizontal: 16,
-    paddingTop: 12,
+    paddingTop: 10,
   },
   actionBtn: {
-    flex: 1,
+    flexGrow: 1,
+    minWidth: 74,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 12,
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 11,
     borderRadius: 12,
   },
+  waBtn: {
+    borderWidth: 1.5,
+    borderColor: '#6ee7b7',
+    backgroundColor: '#ecfdf5',
+  },
+  waBtnText: { fontSize: 12, fontWeight: '700', color: '#065f46' },
   outlineBtn: {
     borderWidth: 1.5,
     borderColor: theme.colors.primary,
