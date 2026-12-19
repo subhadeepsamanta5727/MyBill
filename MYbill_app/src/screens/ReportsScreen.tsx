@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   RefreshControl,
@@ -16,6 +16,7 @@ import { PaginatorBar } from '../components/PaginatorBar';
 import { formatINR } from '../shared';
 import { theme } from '../theme';
 import type {
+  BusinessProfileDto,
   DayBookReport,
   GstReport,
   ItemProfitReport,
@@ -48,6 +49,19 @@ export function ReportsScreen() {
 
   const qs = buildDateQueryString(datePreset);
 
+  const profileQuery = useQuery({
+    queryKey: ['business-profile'],
+    queryFn: () => apiFetch<BusinessProfileDto>('/api/business-profile'),
+  });
+  const stockEnabled = profileQuery.data?.enableStockHandling ?? true;
+
+  useEffect(() => {
+    if (!stockEnabled && activeTab === 'STOCK_SUMMARY') {
+      setActiveTab('DAY_BOOK');
+      setPage(1);
+    }
+  }, [stockEnabled, activeTab]);
+
   const partiesQuery = useQuery({
     queryKey: ['parties-all'],
     queryFn: () => apiFetch<PartyRecord[]>('/api/parties'),
@@ -70,7 +84,7 @@ export function ReportsScreen() {
 
   const stockSummary = useQuery({
     queryKey: ['stock-summary'],
-    enabled: activeTab === 'STOCK_SUMMARY',
+    enabled: stockEnabled && activeTab === 'STOCK_SUMMARY',
     queryFn: () => apiFetch<StockSummaryReport>('/api/reports/stock-summary'),
   });
 
@@ -124,7 +138,7 @@ export function ReportsScreen() {
     <View style={styles.container}>
       <View style={styles.top}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-          {TABS.map((t) => {
+          {TABS.filter((t) => stockEnabled || t.id !== 'STOCK_SUMMARY').map((t) => {
             const active = t.id === activeTab;
             return (
               <TouchableOpacity

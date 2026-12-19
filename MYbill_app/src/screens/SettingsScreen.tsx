@@ -126,6 +126,7 @@ export function SettingsScreen() {
       }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['business-profile'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     },
     onError: (err) => {
       Alert.alert('Settings Error', err instanceof Error ? err.message : 'Unable to update');
@@ -447,13 +448,34 @@ export function SettingsScreen() {
         <SectionCardHeader
           sectionKey="APPLICATION"
           title="Application Settings"
-          subtitle={user ? `${user.name} (${user.role}) • v1.0.0` : 'Account info & app preferences'}
+          subtitle={
+            user
+              ? `${user.name} (${user.role}) • Stock ${p?.enableStockHandling ?? true ? 'ON' : 'OFF'}`
+              : 'Account info & app preferences'
+          }
           Icon={SlidersHorizontal}
           expanded={openSection === 'APPLICATION'}
           onToggle={toggleSection}
         />
         {openSection === 'APPLICATION' && (
           <View style={styles.sectionBody}>
+            {p && (
+              <View style={[styles.switchRow, { marginTop: 0, paddingTop: 0, borderTopWidth: 0, marginBottom: 10 }]}>
+                <View style={{ flex: 1, paddingRight: 10 }}>
+                  <Text style={styles.switchLabel}>Stock Handling (Inventory)</Text>
+                  <Text style={[styles.sub, { marginBottom: 0, marginTop: 2 }]}>
+                    OFF disables stock updates on bills and hides stock counts &amp; low-stock alerts across the app.
+                  </Text>
+                </View>
+                <Switch
+                  value={p.enableStockHandling ?? true}
+                  onValueChange={(v) => prefMutation.mutate({ enableStockHandling: v })}
+                  disabled={user?.role !== 'ADMIN'}
+                  trackColor={{ true: theme.colors.primary, false: '#d1d5db' }}
+                />
+              </View>
+            )}
+
             <View style={styles.infoBox}>
               <Text style={styles.infoLabel}>Signed In Account</Text>
               <Text style={styles.meta}>

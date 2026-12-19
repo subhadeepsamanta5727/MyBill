@@ -102,6 +102,24 @@ export function SettingsPage() {
     onError: (err: Error) => setStatusMsg(`Error: ${err.message}`),
   });
 
+  const toggleStockHandlingMutation = useMutation({
+    mutationFn: (nextVal: boolean) =>
+      apiFetch<BusinessProfileDto>('/api/business-profile/preferences', {
+        method: 'PATCH',
+        body: JSON.stringify({ enableStockHandling: nextVal }),
+      }),
+    onSuccess: (updated) => {
+      qc.setQueryData(['business-profile'], updated);
+      void qc.invalidateQueries({ queryKey: ['dashboard'] });
+      setStatusMsg(
+        updated.enableStockHandling
+          ? 'Stock Handling turned ON (inventory updates on bills)'
+          : 'Stock Handling turned OFF (inventory tracking paused)'
+      );
+    },
+    onError: (err: Error) => setStatusMsg(`Error: ${err.message}`),
+  });
+
   const toggleLineGstMutation = useMutation({
     mutationFn: (nextVal: boolean) =>
       apiFetch<BusinessProfileDto>('/api/business-profile/preferences', {
@@ -218,6 +236,47 @@ export function SettingsPage() {
             />
           </span>
           <span>{(profile?.enableGstOnSale ?? true) ? 'ON' : 'OFF'}</span>
+        </button>
+      </div>
+
+      {/* Stock Handling On/Off Toggle */}
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-red-200 bg-white p-4 shadow-sm">
+        <div>
+          <div className="text-sm font-extrabold text-neutral-900">
+            Stock Handling (Inventory Tracking)
+          </div>
+          <p className="mt-0.5 text-xs text-neutral-500">
+            <span className="font-semibold text-red-700">ON:</span> Invoices adjust item stock &amp; StockLedger, and stock counts/alerts appear across the app.{' '}
+            <span className="font-semibold text-neutral-700">OFF:</span> Bills do not alter stock, and stock counts, low-stock alerts &amp; stock valuation are hidden.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          role="switch"
+          aria-checked={profile?.enableStockHandling ?? true}
+          disabled={!isAdmin || toggleStockHandlingMutation.isPending}
+          onClick={() =>
+            toggleStockHandlingMutation.mutate(!(profile?.enableStockHandling ?? true))
+          }
+          className={`inline-flex items-center gap-2.5 rounded-full border px-3 py-1.5 text-xs font-extrabold transition disabled:opacity-60 ${
+            (profile?.enableStockHandling ?? true)
+              ? 'border-red-600 bg-red-600 text-white shadow-sm'
+              : 'border-neutral-300 bg-neutral-100 text-neutral-700'
+          }`}
+        >
+          <span
+            className={`relative inline-flex h-5 w-9 items-center rounded-full transition ${
+              (profile?.enableStockHandling ?? true) ? 'bg-red-800' : 'bg-neutral-300'
+            }`}
+          >
+            <span
+              className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition ${
+                (profile?.enableStockHandling ?? true) ? 'translate-x-4' : 'translate-x-1'
+              }`}
+            />
+          </span>
+          <span>{(profile?.enableStockHandling ?? true) ? 'ON' : 'OFF'}</span>
         </button>
       </div>
 

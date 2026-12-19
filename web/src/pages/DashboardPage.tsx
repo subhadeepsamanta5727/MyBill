@@ -11,7 +11,7 @@ import {
   ShoppingCart,
   TrendingUp,
 } from 'lucide-react';
-import { formatINR } from '@mybill/shared';
+import { formatINR, type BusinessProfileDto } from '@mybill/shared';
 import { apiFetch } from '../api/client';
 import type { InvoiceRecord } from '../components/pos/UpiQrModal';
 import type { ItemRecord } from '../store/posStore';
@@ -33,6 +33,11 @@ export function DashboardPage() {
     queryKey: ['dashboard'],
     queryFn: () => apiFetch<DashboardData>('/api/reports/dashboard'),
   });
+  const { data: profile } = useQuery({
+    queryKey: ['business-profile'],
+    queryFn: () => apiFetch<BusinessProfileDto>('/api/business-profile'),
+  });
+  const stockEnabled = profile?.enableStockHandling ?? true;
 
   return (
     <div className="space-y-6">
@@ -78,7 +83,7 @@ export function DashboardPage() {
       </div>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
+      <div className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${stockEnabled ? 'xl:grid-cols-5' : 'xl:grid-cols-4'}`}>
         <div className="rounded-xl border border-red-200 bg-red-600 p-4 text-white shadow-sm">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-red-100">Today&apos;s Sales</span>
@@ -133,26 +138,28 @@ export function DashboardPage() {
           <div className="mt-1 text-[11px] text-neutral-500">Negative party balances</div>
         </div>
 
-        <div className="rounded-xl border border-red-100 bg-white p-4 shadow-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-neutral-500">Stock Value (Cost)</span>
-            <span className="rounded-lg bg-red-50 p-1.5 text-red-600">
-              <Package className="h-4 w-4" />
-            </span>
+        {stockEnabled && (
+          <div className="rounded-xl border border-red-100 bg-white p-4 shadow-sm">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-neutral-500">Stock Value (Cost)</span>
+              <span className="rounded-lg bg-red-50 p-1.5 text-red-600">
+                <Package className="h-4 w-4" />
+              </span>
+            </div>
+            <div className="mt-2 text-2xl font-extrabold text-neutral-900 tabular-nums">
+              {isLoading ? '—' : formatINR(data?.stockValuationPaise ?? 0)}
+            </div>
+            <div className="mt-1 text-[11px] font-medium text-red-600">
+              {data?.lowStockCount ?? 0} low-stock alert(s)
+            </div>
           </div>
-          <div className="mt-2 text-2xl font-extrabold text-neutral-900 tabular-nums">
-            {isLoading ? '—' : formatINR(data?.stockValuationPaise ?? 0)}
-          </div>
-          <div className="mt-1 text-[11px] font-medium text-red-600">
-            {data?.lowStockCount ?? 0} low-stock alert(s)
-          </div>
-        </div>
+        )}
       </div>
 
       {/* Two-Column Activity */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Recent Bills */}
-        <div className="lg:col-span-7 rounded-xl border border-red-100 bg-white shadow-sm overflow-hidden">
+        <div className={`${stockEnabled ? 'lg:col-span-7' : 'lg:col-span-12'} rounded-xl border border-red-100 bg-white shadow-sm overflow-hidden`}>
           <div className="flex items-center justify-between border-b border-red-100 px-4 py-3">
             <h2 className="text-sm font-bold text-neutral-900">Recent Transactions</h2>
             <Link to="/invoices" className="text-xs font-semibold text-red-600 hover:underline">
@@ -217,7 +224,8 @@ export function DashboardPage() {
         </div>
 
         {/* Low Stock Items */}
-        <div className="lg:col-span-5 rounded-xl border border-red-100 bg-white shadow-sm overflow-hidden">
+        {stockEnabled && (
+          <div className="lg:col-span-5 rounded-xl border border-red-100 bg-white shadow-sm overflow-hidden">
           <div className="flex items-center justify-between border-b border-red-100 px-4 py-3">
             <div className="flex items-center gap-2">
               <AlertTriangle className="h-4 w-4 text-red-600" />
@@ -251,6 +259,7 @@ export function DashboardPage() {
             )}
           </div>
         </div>
+        )}
       </div>
     </div>
   );

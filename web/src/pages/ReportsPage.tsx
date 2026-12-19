@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import ExcelJS from 'exceljs';
 import { Download, FileSpreadsheet } from 'lucide-react';
-import { formatINR } from '@mybill/shared';
+import { formatINR, type BusinessProfileDto } from '@mybill/shared';
 import { apiFetch } from '../api/client';
 import {
   DatePresetFilterBar,
@@ -152,9 +152,21 @@ export function ReportsPage() {
       }>(`/api/reports/party-statement/${selectedPartyId}${qs}`),
   });
 
+  const { data: profile } = useQuery({
+    queryKey: ['business-profile'],
+    queryFn: () => apiFetch<BusinessProfileDto>('/api/business-profile'),
+  });
+  const stockEnabled = profile?.enableStockHandling ?? true;
+
+  useEffect(() => {
+    if (!stockEnabled && tab === 'STOCK_SUMMARY') {
+      setTab('DAY_BOOK');
+    }
+  }, [stockEnabled, tab]);
+
   const stockSummary = useQuery({
     queryKey: ['report-stock-summary'],
-    enabled: tab === 'STOCK_SUMMARY',
+    enabled: stockEnabled && tab === 'STOCK_SUMMARY',
     queryFn: () =>
       apiFetch<{
         rows: Array<{
@@ -442,7 +454,7 @@ export function ReportsPage() {
           {[
             { id: 'DAY_BOOK', label: 'Day Book' },
             { id: 'PARTY_STATEMENT', label: 'Party Statement' },
-            { id: 'STOCK_SUMMARY', label: 'Stock Valuation' },
+            ...(stockEnabled ? [{ id: 'STOCK_SUMMARY', label: 'Stock Valuation' }] : []),
             { id: 'ITEM_PROFIT', label: 'Item-wise Profit' },
             { id: 'GST', label: 'HSN / GSTR-1 / 3B' },
           ].map((t) => (

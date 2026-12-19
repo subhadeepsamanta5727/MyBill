@@ -14,7 +14,7 @@ import { ChevronDown, Search, Tag, X } from 'lucide-react-native';
 import { apiFetch } from '../api/client';
 import { formatINR } from '../shared';
 import { theme } from '../theme';
-import type { CategoryRecord, ItemRecord } from '../types/api';
+import type { BusinessProfileDto, CategoryRecord, ItemRecord } from '../types/api';
 
 export function PriceCheckScreen() {
   const insets = useSafeAreaInsets();
@@ -32,6 +32,12 @@ export function PriceCheckScreen() {
     queryKey: ['categories-all'],
     queryFn: () => apiFetch<CategoryRecord[]>('/api/categories'),
   });
+
+  const profileQuery = useQuery({
+    queryKey: ['business-profile'],
+    queryFn: () => apiFetch<BusinessProfileDto>('/api/business-profile'),
+  });
+  const stockEnabled = profileQuery.data?.enableStockHandling ?? true;
 
   const availableCategories = useMemo(() => {
     const map = new Map<string, string>();
@@ -113,8 +119,8 @@ export function PriceCheckScreen() {
 
             <Text style={styles.itemName}>{activeItem.name}</Text>
             <Text style={styles.itemSub}>
-              GST: {activeItem.gstRate}% ({activeItem.taxInclusive ? 'Inclusive' : 'Exclusive'}) •
-              Stock: {activeItem.currentStockBase} {activeItem.baseUnit}
+              GST: {activeItem.gstRate}% ({activeItem.taxInclusive ? 'Inclusive' : 'Exclusive'})
+              {stockEnabled ? ` • Stock: ${activeItem.currentStockBase} ${activeItem.baseUnit}` : ''}
             </Text>
 
             <View style={styles.purchaseBox}>
@@ -259,7 +265,8 @@ export function PriceCheckScreen() {
                   <View style={{ flex: 1 }}>
                     <Text style={styles.matchName}>{it.name}</Text>
                     <Text style={styles.matchSub}>
-                      {it.category ? `${it.category} • ` : ''}SKU: {it.sku} • Stock: {it.currentStockBase} {it.baseUnit}
+                      {it.category ? `${it.category} • ` : ''}SKU: {it.sku}
+                      {stockEnabled ? ` • Stock: ${it.currentStockBase} ${it.baseUnit}` : ''}
                     </Text>
                   </View>
                   <Text style={styles.matchPrice}>{formatINR(it.salePricePaise)}</Text>

@@ -30,7 +30,7 @@ import {
   type GstRate,
 } from '../shared';
 import { theme } from '../theme';
-import type { CategoryRecord, ItemRecord, StockLedgerEntry } from '../types/api';
+import type { BusinessProfileDto, CategoryRecord, ItemRecord, StockLedgerEntry } from '../types/api';
 import { formatShortDate } from '../utils/datePresets';
 
 export function ItemsScreen() {
@@ -74,6 +74,12 @@ export function ItemsScreen() {
   const [ledgerItem, setLedgerItem] = useState<ItemRecord | null>(null);
   const [adjDelta, setAdjDelta] = useState('');
   const [adjNote, setAdjNote] = useState('Manual stock adjustment');
+
+  const profileQuery = useQuery({
+    queryKey: ['business-profile'],
+    queryFn: () => apiFetch<BusinessProfileDto>('/api/business-profile'),
+  });
+  const stockEnabled = profileQuery.data?.enableStockHandling ?? true;
 
   const itemsQuery = useQuery({
     queryKey: ['items-all'],
@@ -572,21 +578,25 @@ export function ItemsScreen() {
                   )}
                 </View>
                 <View style={{ alignItems: 'flex-end', gap: 6 }}>
-                  <Text
-                    style={[
-                      styles.stockBadge,
-                      it.currentStockBase <= it.lowStockThresholdBase && styles.stockLow,
-                    ]}
-                  >
-                    {it.currentStockBase} {it.baseUnit}
-                  </Text>
+                  {stockEnabled && (
+                    <Text
+                      style={[
+                        styles.stockBadge,
+                        it.currentStockBase <= it.lowStockThresholdBase && styles.stockLow,
+                      ]}
+                    >
+                      {it.currentStockBase} {it.baseUnit}
+                    </Text>
+                  )}
                   <View style={styles.rowGap}>
                     <TouchableOpacity onPress={() => openEditItem(it)} style={styles.iconActionBtn}>
                       <Pencil size={13} color={theme.colors.primary} />
                     </TouchableOpacity>
-                    <TouchableOpacity onPress={() => setLedgerItem(it)} style={styles.iconActionBtn}>
-                      <History size={13} color={theme.colors.text} />
-                    </TouchableOpacity>
+                    {stockEnabled && (
+                      <TouchableOpacity onPress={() => setLedgerItem(it)} style={styles.iconActionBtn}>
+                        <History size={13} color={theme.colors.text} />
+                      </TouchableOpacity>
+                    )}
                   </View>
                 </View>
               </TouchableOpacity>
@@ -776,16 +786,18 @@ export function ItemsScreen() {
                 </View>
               </View>
 
-              <View style={styles.rowGap}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.label}>Stock ({baseUnit})</Text>
-                  <TextInput value={stock} onChangeText={setStock} keyboardType="decimal-pad" style={styles.input} />
+              {stockEnabled && (
+                <View style={styles.rowGap}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.label}>Stock ({baseUnit})</Text>
+                    <TextInput value={stock} onChangeText={setStock} keyboardType="decimal-pad" style={styles.input} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.label}>Low Stock Alert</Text>
+                    <TextInput value={lowThreshold} onChangeText={setLowThreshold} keyboardType="decimal-pad" style={styles.input} />
+                  </View>
                 </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.label}>Low Stock Alert</Text>
-                  <TextInput value={lowThreshold} onChangeText={setLowThreshold} keyboardType="decimal-pad" style={styles.input} />
-                </View>
-              </View>
+              )}
 
               <TouchableOpacity
                 onPress={() => saveItemMutation.mutate()}

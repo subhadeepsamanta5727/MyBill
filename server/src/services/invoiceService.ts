@@ -256,41 +256,43 @@ export async function createInvoiceTransactional(
       return createdInvoice;
     }
 
-    // 1. Update stock & append immutable StockLedger entries
-    const stockSign = dto.invoiceType === 'SALE' ? -1 : 1;
-    const stockRefType =
-      dto.invoiceType === 'SALE'
-        ? 'INVOICE_SALE'
-        : dto.invoiceType === 'PURCHASE'
-          ? 'INVOICE_PURCHASE'
-          : 'CREDIT_NOTE';
+    // 1. Update stock & append immutable StockLedger entries (when stock handling is enabled)
+    if (profile.enableStockHandling ?? true) {
+      const stockSign = dto.invoiceType === 'SALE' ? -1 : 1;
+      const stockRefType =
+        dto.invoiceType === 'SALE'
+          ? 'INVOICE_SALE'
+          : dto.invoiceType === 'PURCHASE'
+            ? 'INVOICE_PURCHASE'
+            : 'CREDIT_NOTE';
 
-    for (const line of createdInvoice.lines) {
-      const item = itemMap.get(line.itemId!.toString())!;
-      const delta = roundQty(line.baseQty * stockSign);
-      const nextStock = roundQty(item.currentStockBase + delta);
-      item.currentStockBase = nextStock;
-      await item.save(opts);
+      for (const line of createdInvoice.lines) {
+        const item = itemMap.get(line.itemId!.toString())!;
+        const delta = roundQty(line.baseQty * stockSign);
+        const nextStock = roundQty(item.currentStockBase + delta);
+        item.currentStockBase = nextStock;
+        await item.save(opts);
 
-      await StockLedger.create(
-        [
-          {
-            itemId: item._id,
-            itemName: item.name,
-            sku: item.sku,
-            refType: stockRefType,
-            refId: createdInvoice._id,
-            refNumber: invoiceNumber,
-            baseQtyDelta: delta,
-            balanceAfterBase: nextStock,
-            unitCostPaise:
-              dto.invoiceType === 'PURCHASE' ? line.baseUnitPricePaise : item.purchasePricePaise,
-            note: `${dto.invoiceType} ${invoiceNumber} (${line.enteredQty} ${line.unitLabel})`,
-            createdBy: userId ? new Types.ObjectId(userId) : undefined,
-          },
-        ],
-        opts
-      );
+        await StockLedger.create(
+          [
+            {
+              itemId: item._id,
+              itemName: item.name,
+              sku: item.sku,
+              refType: stockRefType,
+              refId: createdInvoice._id,
+              refNumber: invoiceNumber,
+              baseQtyDelta: delta,
+              balanceAfterBase: nextStock,
+              unitCostPaise:
+                dto.invoiceType === 'PURCHASE' ? line.baseUnitPricePaise : item.purchasePricePaise,
+              note: `${dto.invoiceType} ${invoiceNumber} (${line.enteredQty} ${line.unitLabel})`,
+              createdBy: userId ? new Types.ObjectId(userId) : undefined,
+            },
+          ],
+          opts
+        );
+      }
     }
 
     // 2. Update party balance & append immutable PartyLedger entry

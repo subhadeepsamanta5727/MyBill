@@ -8,7 +8,7 @@ import {
   ShoppingCart,
   Tag,
 } from 'lucide-react';
-import { formatINR } from '@mybill/shared';
+import { formatINR, type BusinessProfileDto } from '@mybill/shared';
 import { apiFetch } from '../api/client';
 import {
   usePosStore,
@@ -31,6 +31,12 @@ export function PriceCheckPage() {
     queryKey: ['items'],
     queryFn: () => apiFetch<ItemRecord[]>('/api/items'),
   });
+
+  const { data: profile } = useQuery({
+    queryKey: ['business-profile'],
+    queryFn: () => apiFetch<BusinessProfileDto>('/api/business-profile'),
+  });
+  const stockEnabled = profile?.enableStockHandling ?? true;
 
   const { data: categoryDocs = [] } = useQuery({
     queryKey: ['categories'],
@@ -174,25 +180,29 @@ export function PriceCheckPage() {
                     {activeSpotlight.taxInclusive ? '(Inclusive)' : '(Exclusive)'}
                   </strong>
                 </span>
-                <span className="text-neutral-300">•</span>
-                <span
-                  className={`inline-flex items-center gap-1 font-bold ${
-                    activeSpotlight.currentStockBase <= 0
-                      ? 'text-red-700'
-                      : activeSpotlight.currentStockBase <=
-                          activeSpotlight.lowStockThresholdBase
-                        ? 'text-amber-700'
-                        : 'text-emerald-700'
-                  }`}
-                >
-                  {activeSpotlight.currentStockBase <=
-                  activeSpotlight.lowStockThresholdBase ? (
-                    <AlertTriangle className="h-3.5 w-3.5" />
-                  ) : (
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                  )}
-                  Stock: {activeSpotlight.currentStockBase} {activeSpotlight.baseUnit}
-                </span>
+                {stockEnabled && (
+                  <>
+                    <span className="text-neutral-300">•</span>
+                    <span
+                      className={`inline-flex items-center gap-1 font-bold ${
+                        activeSpotlight.currentStockBase <= 0
+                          ? 'text-red-700'
+                          : activeSpotlight.currentStockBase <=
+                              activeSpotlight.lowStockThresholdBase
+                            ? 'text-amber-700'
+                            : 'text-emerald-700'
+                      }`}
+                    >
+                      {activeSpotlight.currentStockBase <=
+                      activeSpotlight.lowStockThresholdBase ? (
+                        <AlertTriangle className="h-3.5 w-3.5" />
+                      ) : (
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                      )}
+                      Stock: {activeSpotlight.currentStockBase} {activeSpotlight.baseUnit}
+                    </span>
+                  </>
+                )}
               </div>
 
               <div className="mt-2 inline-flex flex-wrap items-center gap-3 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-1.5 text-xs tabular-nums">
@@ -393,11 +403,15 @@ export function PriceCheckPage() {
                             }`}
                           >
                             Margin: {formatINR(marginPaise, true)}
-                          </span>{' '}
-                          •{' '}
-                          <span className={isLow ? 'font-bold text-red-600' : 'text-emerald-700'}>
-                            Stock: {item.currentStockBase} {item.baseUnit}
                           </span>
+                          {stockEnabled && (
+                            <>
+                              {' • '}
+                              <span className={isLow ? 'font-bold text-red-600' : 'text-emerald-700'}>
+                                Stock: {item.currentStockBase} {item.baseUnit}
+                              </span>
+                            </>
+                          )}
                         </div>
                       </div>
                     </button>

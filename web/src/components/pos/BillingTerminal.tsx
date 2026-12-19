@@ -701,6 +701,7 @@ export function BillingTerminal({ section }: BillingTerminalProps) {
                         items={rowScopedItems}
                         selectedItem={line.item}
                         showGstBadge={showLineGst}
+                        showStock={profile?.enableStockHandling ?? true}
                         priceField={
                           section === 'PURCHASE' ? 'purchasePricePaise' : 'salePricePaise'
                         }
@@ -934,6 +935,7 @@ export function BillingTerminal({ section }: BillingTerminalProps) {
                         : items
                     }
                     selectedItem={null}
+                    showStock={profile?.enableStockHandling ?? true}
                     priceField={section === 'PURCHASE' ? 'purchasePricePaise' : 'salePricePaise'}
                     inputRef={searchInputRef}
                     placeholder={

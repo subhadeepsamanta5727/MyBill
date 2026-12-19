@@ -1135,8 +1135,11 @@ export function NewBillScreen() {
                     <View style={{ flex: 1 }}>
                       <Text style={styles.lineName}>{it.name}</Text>
                       <Text style={styles.subText}>
-                        SKU: {it.sku} • Stock: {it.currentStockBase} {it.baseUnit} • GST{' '}
-                        {it.gstRate}%
+                        SKU: {it.sku}
+                        {(profileQuery.data?.enableStockHandling ?? true)
+                          ? ` • Stock: ${it.currentStockBase} ${it.baseUnit}`
+                          : ''}{' '}
+                        • GST {it.gstRate}%
                       </Text>
                     </View>
                     <Text style={[styles.lineTotal, { color: theme.colors.primary }]}>

@@ -28,6 +28,7 @@ export interface IBusinessProfile extends Document {
   nextExpenseSeq: number;
   showLineGst: boolean;
   enableGstOnSale: boolean;
+  enableStockHandling: boolean;
   showChallanNumber: boolean;
   defaultPrintFormat: PrintFormat;
   normalTheme: NormalPrinterTheme;
@@ -70,6 +71,7 @@ const businessProfileSchema = new Schema<IBusinessProfile>(
     nextExpenseSeq: { type: Number, default: 1, min: 1 },
     showLineGst: { type: Boolean, default: true },
     enableGstOnSale: { type: Boolean, default: true },
+    enableStockHandling: { type: Boolean, default: true },
     showChallanNumber: { type: Boolean, default: true },
     defaultPrintFormat: { type: String, enum: ['A4', 'THERMAL'], default: 'A4' },
     normalTheme: {

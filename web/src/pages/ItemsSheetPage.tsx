@@ -25,6 +25,7 @@ import {
   paiseToRupeesInput,
   rupeesToPaise,
   SECONDARY_UNITS,
+  type BusinessProfileDto,
   type GstRate,
 } from '@mybill/shared';
 import { apiFetch } from '../api/client';
@@ -213,11 +214,17 @@ export function ItemsSheetPage() {
   const [adjDelta, setAdjDelta] = useState('0');
   const [adjNote, setAdjNote] = useState('');
 
+  const { data: profile } = useQuery({
+    queryKey: ['business-profile'],
+    queryFn: () => apiFetch<BusinessProfileDto>('/api/business-profile'),
+  });
+  const stockEnabled = profile?.enableStockHandling ?? true;
+
   const { data: items = [], isLoading } = useQuery({
-    queryKey: ['items', search, onlyLowStock],
+    queryKey: ['items', search, stockEnabled ? onlyLowStock : false],
     queryFn: () =>
       apiFetch<ItemRecord[]>(
-        `/api/items?search=${encodeURIComponent(search)}&lowStock=${onlyLowStock}`
+        `/api/items?search=${encodeURIComponent(search)}&lowStock=${stockEnabled ? onlyLowStock : false}`
       ),
   });
 
@@ -880,37 +887,41 @@ export function ItemsSheetPage() {
           );
         },
       },
-      {
-        id: 'currentStockBase',
-        header: 'Stock (Base)',
-        accessorKey: 'currentStockBase',
-        meta: {
-          align: 'right',
-          editable: true,
-          inputType: 'number',
-          getEditValue: (r) => String(r.currentStockBase),
-          parseEditValue: (raw) => {
-            const n = Number(raw);
-            return Number.isFinite(n) ? { currentStockBase: n } : null;
-          },
-        } satisfies SpreadsheetColumnMeta<ItemRecord>,
-        cell: (ctx) => {
-          const item = ctx.row.original;
-          const isLow = item.currentStockBase <= item.lowStockThresholdBase;
-          return (
-            <span
-              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-bold ${
-                isLow ? 'bg-red-100 text-red-700' : 'text-neutral-900'
-              }`}
-            >
-              {isLow && <AlertTriangle className="h-3 w-3" />}
-              {item.currentStockBase} {item.baseUnit}
-            </span>
-          );
-        },
-      },
+      ...(stockEnabled
+        ? [
+            {
+              id: 'currentStockBase',
+              header: 'Stock (Base)',
+              accessorKey: 'currentStockBase',
+              meta: {
+                align: 'right',
+                editable: true,
+                inputType: 'number',
+                getEditValue: (r) => String(r.currentStockBase),
+                parseEditValue: (raw) => {
+                  const n = Number(raw);
+                  return Number.isFinite(n) ? { currentStockBase: n } : null;
+                },
+              } satisfies SpreadsheetColumnMeta<ItemRecord>,
+              cell: (ctx) => {
+                const item = ctx.row.original;
+                const isLow = item.currentStockBase <= item.lowStockThresholdBase;
+                return (
+                  <span
+                    className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-bold ${
+                      isLow ? 'bg-red-100 text-red-700' : 'text-neutral-900'
+                    }`}
+                  >
+                    {isLow && <AlertTriangle className="h-3 w-3" />}
+                    {item.currentStockBase} {item.baseUnit}
+                  </span>
+                );
+              },
+            } satisfies ColumnDef<ItemRecord, unknown>,
+          ]
+        : []),
     ],
-    [availableCategories]
+    [availableCategories, stockEnabled]
   );
 
   const copyTsvTemplate = async () => {
@@ -1006,15 +1017,17 @@ export function ItemsSheetPage() {
             </option>
           ))}
         </select>
-        <label className="flex items-center gap-2 text-xs font-semibold text-red-700 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={onlyLowStock}
-            onChange={(e) => setOnlyLowStock(e.target.checked)}
-            className="accent-red-600"
-          />
-          Low Stock Only
-        </label>
+        {stockEnabled && (
+          <label className="flex items-center gap-2 text-xs font-semibold text-red-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={onlyLowStock}
+              onChange={(e) => setOnlyLowStock(e.target.checked)}
+              className="accent-red-600"
+            />
+            Low Stock Only
+          </label>
+        )}
         {toast && (
           <span className="rounded-lg bg-red-600 px-3 py-1 text-xs font-semibold text-white">
             {toast}
@@ -1031,7 +1044,9 @@ export function ItemsSheetPage() {
           data={filteredItems}
           columns={columns}
           rowClassName={(item) =>
-            item.currentStockBase <= item.lowStockThresholdBase ? 'bg-red-50/35' : ''
+            stockEnabled && item.currentStockBase <= item.lowStockThresholdBase
+              ? 'bg-red-50/35'
+              : ''
           }
           onCommitCell={async (row, _colId, patch) => {
             await patchMutation.mutateAsync({ id: row._id, patch });
@@ -1044,32 +1059,36 @@ export function ItemsSheetPage() {
           onPasteTsv={async (rows) => {
             await bulkPasteMutation.mutateAsync(rows);
           }}
-          renderRowActions={(item) => (
-            <div className="flex items-center justify-center gap-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setAdjustItem(item);
-                  setAdjDelta('0');
-                  setAdjNote('');
-                }}
-                className="rounded border border-red-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-red-700 hover:bg-red-600 hover:text-white"
-                title="Adjust Stock"
-              >
-                <SlidersHorizontal className="inline h-3 w-3 mr-1" />
-                Adj
-              </button>
-              <button
-                type="button"
-                onClick={() => setLedgerItem(item)}
-                className="rounded border border-neutral-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-neutral-700 hover:bg-neutral-100"
-                title="Stock Ledger"
-              >
-                <History className="inline h-3 w-3 mr-1" />
-                Log
-              </button>
-            </div>
-          )}
+          renderRowActions={
+            stockEnabled
+              ? (item) => (
+                  <div className="flex items-center justify-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAdjustItem(item);
+                        setAdjDelta('0');
+                        setAdjNote('');
+                      }}
+                      className="rounded border border-red-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-red-700 hover:bg-red-600 hover:text-white"
+                      title="Adjust Stock"
+                    >
+                      <SlidersHorizontal className="inline h-3 w-3 mr-1" />
+                      Adj
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLedgerItem(item)}
+                      className="rounded border border-neutral-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-neutral-700 hover:bg-neutral-100"
+                      title="Stock Ledger"
+                    >
+                      <History className="inline h-3 w-3 mr-1" />
+                      Log
+                    </button>
+                  </div>
+                )
+              : undefined
+          }
         />
       )}
 
@@ -1298,29 +1317,33 @@ export function ItemsSheetPage() {
               </div>
             </div>
           </div>
-          <div>
-            <label className="mb-1 block font-semibold">Opening Stock (Base Unit)</label>
-            <input
-              type="number"
-              step="any"
-              value={newForm.currentStockBase}
-              onChange={(e) => setNewForm({ ...newForm, currentStockBase: e.target.value })}
-              className="w-full rounded-lg border border-red-200 px-3 py-2 outline-none focus:border-red-600"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block font-semibold">Low Stock Alert Threshold</label>
-            <input
-              type="number"
-              min={0}
-              step="any"
-              value={newForm.lowStockThresholdBase}
-              onChange={(e) =>
-                setNewForm({ ...newForm, lowStockThresholdBase: e.target.value })
-              }
-              className="w-full rounded-lg border border-red-200 px-3 py-2 outline-none focus:border-red-600"
-            />
-          </div>
+          {stockEnabled && (
+            <>
+              <div>
+                <label className="mb-1 block font-semibold">Opening Stock (Base Unit)</label>
+                <input
+                  type="number"
+                  step="any"
+                  value={newForm.currentStockBase}
+                  onChange={(e) => setNewForm({ ...newForm, currentStockBase: e.target.value })}
+                  className="w-full rounded-lg border border-red-200 px-3 py-2 outline-none focus:border-red-600"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold">Low Stock Alert Threshold</label>
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={newForm.lowStockThresholdBase}
+                  onChange={(e) =>
+                    setNewForm({ ...newForm, lowStockThresholdBase: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-red-200 px-3 py-2 outline-none focus:border-red-600"
+                />
+              </div>
+            </>
+          )}
           <label className="sm:col-span-2 flex items-center gap-2 font-semibold">
             <input
               type="checkbox"

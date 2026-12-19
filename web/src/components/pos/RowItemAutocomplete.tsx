@@ -19,6 +19,7 @@ interface RowItemAutocompleteProps {
   inputRef?: RefObject<HTMLInputElement>;
   placeholder?: string;
   showGstBadge?: boolean;
+  showStock?: boolean;
 }
 
 export function RowItemAutocomplete({
@@ -29,6 +30,7 @@ export function RowItemAutocomplete({
   inputRef: externalRef,
   placeholder = 'Search product, SKU, or scan barcode...',
   showGstBadge = true,
+  showStock = true,
 }: RowItemAutocompleteProps) {
   const internalRef = useRef<HTMLInputElement>(null);
   const inputElRef = externalRef ?? internalRef;
@@ -236,13 +238,15 @@ export function RowItemAutocomplete({
                       <div className="font-bold text-red-700 tabular-nums">
                         {formatINR(item[priceField])}
                       </div>
-                      <div
-                        className={`text-[10px] font-semibold tabular-nums ${
-                          isLow ? 'text-red-600' : 'text-neutral-500'
-                        }`}
-                      >
-                        Stock: {item.currentStockBase} {item.baseUnit}
-                      </div>
+                      {showStock && (
+                        <div
+                          className={`text-[10px] font-semibold tabular-nums ${
+                            isLow ? 'text-red-600' : 'text-neutral-500'
+                          }`}
+                        >
+                          Stock: {item.currentStockBase} {item.baseUnit}
+                        </div>
+                      )}
                     </div>
                   </button>
                 );

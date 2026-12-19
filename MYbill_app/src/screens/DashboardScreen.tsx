@@ -45,6 +45,7 @@ export function DashboardScreen() {
   });
 
   const data = summary.data;
+  const stockEnabled = profile.data?.enableStockHandling ?? true;
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
@@ -114,30 +115,34 @@ export function DashboardScreen() {
                 </Text>
                 <Text style={styles.kpiHint}>Vendor dues</Text>
               </View>
-              <View style={styles.kpiCard}>
-                <Text style={styles.kpiLabel}>Stock Value</Text>
-                <Text style={[styles.kpiValue, { color: theme.colors.text }]}>
-                  {formatINR(data?.stockValuationPaise ?? 0)}
-                </Text>
-                <Text style={styles.kpiHint}>Purchase cost</Text>
-              </View>
-              <View style={styles.kpiCard}>
-                <Text style={styles.kpiLabel}>Low Stock Items</Text>
-                <Text
-                  style={[
-                    styles.kpiValue,
-                    {
-                      color:
-                        (data?.lowStockCount ?? 0) > 0
-                          ? theme.colors.danger
-                          : theme.colors.success,
-                    },
-                  ]}
-                >
-                  {data?.lowStockCount ?? 0}
-                </Text>
-                <Text style={styles.kpiHint}>At/below alert</Text>
-              </View>
+              {stockEnabled && (
+                <>
+                  <View style={styles.kpiCard}>
+                    <Text style={styles.kpiLabel}>Stock Value</Text>
+                    <Text style={[styles.kpiValue, { color: theme.colors.text }]}>
+                      {formatINR(data?.stockValuationPaise ?? 0)}
+                    </Text>
+                    <Text style={styles.kpiHint}>Purchase cost</Text>
+                  </View>
+                  <View style={styles.kpiCard}>
+                    <Text style={styles.kpiLabel}>Low Stock Items</Text>
+                    <Text
+                      style={[
+                        styles.kpiValue,
+                        {
+                          color:
+                            (data?.lowStockCount ?? 0) > 0
+                              ? theme.colors.danger
+                              : theme.colors.success,
+                        },
+                      ]}
+                    >
+                      {data?.lowStockCount ?? 0}
+                    </Text>
+                    <Text style={styles.kpiHint}>At/below alert</Text>
+                  </View>
+                </>
+              )}
             </View>
 
             <Text style={styles.sectionTitle}>Quick Actions</Text>
@@ -227,7 +232,7 @@ export function DashboardScreen() {
               </TouchableOpacity>
             ))}
 
-            {(data?.lowStockItems ?? []).length > 0 && (
+            {stockEnabled && (data?.lowStockItems ?? []).length > 0 && (
               <>
                 <Text style={[styles.sectionTitle, { marginTop: 14 }]}>
                   Low Stock Alert ({data?.lowStockCount ?? 0})
