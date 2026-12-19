@@ -566,8 +566,13 @@ export function ItemsScreen() {
                     {it.category ? ` • ${it.category}` : ''} • GST {it.gstRate}%
                   </Text>
                   <Text style={styles.prices}>
-                    Sale {formatINR(it.salePricePaise)} | Pur {formatINR(it.purchasePricePaise)}
-                    {it.mrpPaise > 0 ? ` | MRP ${formatINR(it.mrpPaise)}` : ''}
+                    <Text style={styles.salePriceHighlight}>
+                      Sale {formatINR(it.salePricePaise)}
+                    </Text>
+                    <Text style={styles.metaPrice}>
+                      {` | Pur ${formatINR(it.purchasePricePaise)}`}
+                      {it.mrpPaise > 0 ? ` | MRP ${formatINR(it.mrpPaise)}` : ''}
+                    </Text>
                   </Text>
                   {(effSaleDisc > 0 || effPurDisc > 0) && (
                     <Text style={styles.discMeta}>
@@ -957,7 +962,9 @@ const styles = StyleSheet.create({
   },
   itemName: { fontSize: 14, fontWeight: '800', color: theme.colors.text },
   sub: { fontSize: 11, color: theme.colors.textMuted, marginTop: 2 },
-  prices: { fontSize: 12, fontWeight: '700', color: theme.colors.primary, marginTop: 4 },
+  prices: { fontSize: 12, fontWeight: '700', marginTop: 4 },
+  salePriceHighlight: { color: theme.colors.success, fontWeight: '800' },
+  metaPrice: { color: theme.colors.textMuted, fontWeight: '600' },
   stockBadge: { fontSize: 12, fontWeight: '800', color: theme.colors.success },
   stockLow: { color: theme.colors.danger },
   iconActionBtn: {
