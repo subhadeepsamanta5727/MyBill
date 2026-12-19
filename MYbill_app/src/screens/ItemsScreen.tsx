@@ -32,10 +32,12 @@ import {
 import { theme } from '../theme';
 import type { BusinessProfileDto, CategoryRecord, ItemRecord, StockLedgerEntry } from '../types/api';
 import { formatShortDate } from '../utils/datePresets';
+import { useDebouncedValue } from '../utils/useDebouncedValue';
 
 export function ItemsScreen() {
   const insets = useSafeAreaInsets();
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 250);
   const [catFilter, setCatFilter] = useState('');
   const [page, setPage] = useState(1);
 
@@ -356,7 +358,7 @@ export function ItemsScreen() {
   });
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = debouncedSearch.trim().toLowerCase();
     return (itemsQuery.data ?? []).filter((it) => {
       if (catFilter && (it.category ?? '') !== catFilter) return false;
       if (!q) return true;
@@ -367,7 +369,7 @@ export function ItemsScreen() {
         (it.hsnCode ?? '').toLowerCase().includes(q)
       );
     });
-  }, [itemsQuery.data, search, catFilter]);
+  }, [itemsQuery.data, debouncedSearch, catFilter]);
 
   const pageSize = 20;
   const paged = filtered.slice((page - 1) * pageSize, page * pageSize);

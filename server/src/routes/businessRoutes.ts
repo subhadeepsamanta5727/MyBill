@@ -3,12 +3,16 @@ import { businessPreferencesPatchSchema, businessProfileSchema } from '../shared
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { BusinessProfile } from '../models/BusinessProfile.js';
 import { Party } from '../models/Party.js';
+import {
+  getCachedBusinessProfile,
+  invalidateBusinessProfileCache,
+} from '../services/businessProfileCache.js';
 
 export const businessRouter = Router();
 
 businessRouter.get('/', requireAuth, async (_req, res, next) => {
   try {
-    const profile = await BusinessProfile.findOne({ key: 'DEFAULT' }).lean();
+    const profile = await getCachedBusinessProfile();
     res.json(profile);
   } catch (err) {
     next(err);
@@ -27,6 +31,7 @@ businessRouter.put('/', requireAuth, requireRole('ADMIN'), async (req, res, next
       { name: /^walk-in cash customer$/i },
       { $set: { stateCode: dto.stateCode } }
     );
+    invalidateBusinessProfileCache();
     res.json(updated);
   } catch (err) {
     next(err);
@@ -41,6 +46,7 @@ businessRouter.patch('/preferences', requireAuth, requireRole('ADMIN'), async (r
       { $set: patch },
       { new: true }
     ).lean();
+    invalidateBusinessProfileCache();
     res.json(updated);
   } catch (err) {
     next(err);

@@ -134,13 +134,77 @@ itemRouter.patch('/bulk-fields', requireAuth, async (req, res, next) => {
       const items = await Item.find({ _id: { $in: ids } }, null, opts);
       const byId = new Map(items.map((it) => [it._id.toString(), it]));
 
+      const patchSetById = new Map<string, Record<string, unknown>>();
+      const categoriesToUpsert = new Map<string, string>();
+      const stockEntries: Array<Record<string, unknown>> = [];
       let updatedCount = 0;
+
       for (const entry of updates) {
         const item = byId.get(entry.id);
         if (!item) continue;
-        await applyItemPatch(item, entry.patch, opts);
+
+        const prevStock = item.currentStockBase;
+        const normalizedPatch: Record<string, unknown> = { ...entry.patch };
+        if (entry.patch.sku) {
+          normalizedPatch.sku = entry.patch.sku.toUpperCase();
+        }
+        Object.assign(item, normalizedPatch);
+
+        const existingSet = patchSetById.get(entry.id) ?? {};
+        patchSetById.set(entry.id, { ...existingSet, ...normalizedPatch });
+
+        if (entry.patch.category) {
+          categoriesToUpsert.set(entry.patch.category.toLowerCase(), entry.patch.category);
+        }
+
+        if (entry.patch.currentStockBase !== undefined && item.currentStockBase !== prevStock) {
+          const delta = roundQty(item.currentStockBase - prevStock);
+          stockEntries.push({
+            itemId: item._id,
+            itemName: item.name,
+            sku: item.sku,
+            refType: 'ADJUSTMENT',
+            refId: item._id,
+            refNumber: 'GRID-EDIT',
+            baseQtyDelta: delta,
+            balanceAfterBase: item.currentStockBase,
+            unitCostPaise: item.purchasePricePaise,
+            note: 'Inline grid stock edit',
+          });
+        }
+
         updatedCount += 1;
       }
+
+      if (patchSetById.size > 0) {
+        await Item.bulkWrite(
+          [...patchSetById.entries()].map(([id, setFields]) => ({
+            updateOne: {
+              filter: { _id: id },
+              update: { $set: setFields },
+            },
+          })),
+          opts
+        );
+      }
+
+      if (stockEntries.length > 0) {
+        await StockLedger.insertMany(stockEntries, opts);
+      }
+
+      if (categoriesToUpsert.size > 0) {
+        await Category.bulkWrite(
+          [...categoriesToUpsert.entries()].map(([nameLower, name]) => ({
+            updateOne: {
+              filter: { nameLower },
+              update: { $setOnInsert: { name, nameLower } },
+              upsert: true,
+            },
+          })),
+          opts
+        );
+      }
+
       return { updated: updatedCount };
     });
 

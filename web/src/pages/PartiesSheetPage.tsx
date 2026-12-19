@@ -16,6 +16,7 @@ import {
   SpreadsheetGrid,
   type SpreadsheetColumnMeta,
 } from '../components/grid/SpreadsheetGrid';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import {
   getTodayLocalDate,
   type PartyRecord,
@@ -36,6 +37,7 @@ function getMonthStartLocalDate(): string {
 export function PartiesSheetPage() {
   const qc = useQueryClient();
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 300);
   const [typeFilter, setTypeFilter] = useState('CUSTOMER');
   const [toast, setToast] = useState('');
   const [showAdd, setShowAdd] = useState(false);
@@ -60,10 +62,10 @@ export function PartiesSheetPage() {
   });
 
   const { data: parties = [], isLoading } = useQuery({
-    queryKey: ['parties', search, typeFilter],
+    queryKey: ['parties', debouncedSearch, typeFilter],
     queryFn: () =>
       apiFetch<PartyRecord[]>(
-        `/api/parties?search=${encodeURIComponent(search)}&type=${encodeURIComponent(typeFilter)}`
+        `/api/parties?search=${encodeURIComponent(debouncedSearch)}&type=${encodeURIComponent(typeFilter)}`
       ),
   });
 
@@ -85,9 +87,9 @@ export function PartiesSheetPage() {
     },
   });
 
-  const handleDownloadLedgerPdf = () => {
+  const handleDownloadLedgerPdf = async () => {
     if (!ledgerData || isInvalidLedgerRange) return;
-    const filename = downloadPartyLedgerPdf({
+    const filename = await downloadPartyLedgerPdf({
       party: ledgerData.party,
       entries: ledgerData.ledger,
       summary: ledgerData.summary,

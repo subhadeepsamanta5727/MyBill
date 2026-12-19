@@ -22,6 +22,7 @@ import {
   uploadProofImageIfPresent,
 } from '../components/common/ProofImageField';
 import { getCurrentLocalTime, getTodayLocalDate } from '../store/posStore';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import type { CompressedBillImage } from '../utils/imageCompress';
 
 interface ExpenseRecord {
@@ -42,6 +43,7 @@ interface ExpenseRecord {
 export function ExpensesPage() {
   const qc = useQueryClient();
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 300);
   const [categoryFilter, setCategoryFilter] = useState('');
   const [datePreset, setDatePreset] = useState<DatePreset>('ALL');
   const [page, setPage] = useState(1);
@@ -52,7 +54,7 @@ export function ExpensesPage() {
 
   useEffect(() => {
     setPage(1);
-  }, [search, categoryFilter, datePreset]);
+  }, [debouncedSearch, categoryFilter, datePreset]);
 
   const [form, setForm] = useState({
     expenseDate: getTodayLocalDate(),
@@ -68,10 +70,10 @@ export function ExpensesPage() {
   });
 
   const { data: expenses = [], isLoading } = useQuery({
-    queryKey: ['expenses', search, categoryFilter, datePreset],
+    queryKey: ['expenses', debouncedSearch, categoryFilter, datePreset],
     queryFn: () => {
       const params = buildDatePresetQuery(datePreset);
-      if (search) params.set('search', search);
+      if (debouncedSearch) params.set('search', debouncedSearch);
       if (categoryFilter) params.set('category', categoryFilter);
       return apiFetch<ExpenseRecord[]>(`/api/expenses?${params.toString()}`);
     },

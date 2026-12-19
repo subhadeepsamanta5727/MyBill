@@ -32,6 +32,7 @@ import {
   formatShortDate,
   type DateFilterPreset,
 } from '../utils/datePresets';
+import { useDebouncedValue } from '../utils/useDebouncedValue';
 
 const PAY_MODES = ['CASH', 'UPI', 'BANK_TRANSFER', 'CHEQUE'] as const;
 
@@ -40,6 +41,7 @@ export function ExpensesScreen() {
   const [datePreset, setDatePreset] = useState<DateFilterPreset>('ALL');
   const [catFilter, setCatFilter] = useState('');
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 300);
   const [page, setPage] = useState(1);
   const [modalOpen, setModalOpen] = useState(false);
 
@@ -56,10 +58,10 @@ export function ExpensesScreen() {
 
   const qs = buildDateQueryString(datePreset, {
     category: catFilter,
-    search: search.trim(),
+    search: debouncedSearch.trim(),
   });
   const expensesQuery = useQuery({
-    queryKey: ['expenses', datePreset, catFilter, search],
+    queryKey: ['expenses', datePreset, catFilter, debouncedSearch],
     queryFn: () => apiFetch<ExpenseRecord[]>(`/api/expenses${qs}`),
   });
 

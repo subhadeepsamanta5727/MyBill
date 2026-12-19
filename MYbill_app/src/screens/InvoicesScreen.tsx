@@ -29,6 +29,7 @@ import {
   formatShortDate,
   type DateFilterPreset,
 } from '../utils/datePresets';
+import { useDebouncedValue } from '../utils/useDebouncedValue';
 
 const TYPE_TABS = ['ALL', 'SALE', 'PURCHASE', 'ESTIMATE', 'CREDIT_NOTE'] as const;
 const STATUS_TABS = ['ALL', 'PAID', 'PARTIAL', 'UNPAID'] as const;
@@ -40,6 +41,7 @@ export function InvoicesScreen() {
   const [statusFilter, setStatusFilter] = useState<(typeof STATUS_TABS)[number]>('ALL');
   const [datePreset, setDatePreset] = useState<DateFilterPreset>('ALL');
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 300);
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<InvoiceRecord | null>(null);
 
@@ -60,11 +62,11 @@ export function InvoicesScreen() {
   const queryString = buildDateQueryString(datePreset, {
     type: typeFilter === 'ALL' ? '' : typeFilter,
     status: statusFilter === 'ALL' ? '' : statusFilter,
-    search: search.trim(),
+    search: debouncedSearch.trim(),
   });
 
   const invoicesQuery = useQuery({
-    queryKey: ['invoices', typeFilter, statusFilter, datePreset, search],
+    queryKey: ['invoices', typeFilter, statusFilter, datePreset, debouncedSearch],
     queryFn: () => apiFetch<InvoiceRecord[]>(`/api/invoices${queryString}`),
   });
 

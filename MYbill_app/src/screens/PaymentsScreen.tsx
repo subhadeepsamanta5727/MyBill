@@ -38,6 +38,7 @@ import {
   formatShortDate,
   type DateFilterPreset,
 } from '../utils/datePresets';
+import { useDebouncedValue } from '../utils/useDebouncedValue';
 
 const MODES = ['UPI', 'CASH', 'BANK_TRANSFER', 'CHEQUE'] as const;
 
@@ -46,6 +47,7 @@ export function PaymentsScreen() {
   const [dirTab, setDirTab] = useState<'ALL' | 'IN' | 'OUT'>('ALL');
   const [datePreset, setDatePreset] = useState<DateFilterPreset>('ALL');
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 300);
   const [page, setPage] = useState(1);
   const [modalOpen, setModalOpen] = useState(false);
   const [upiQrOpen, setUpiQrOpen] = useState(false);
@@ -63,11 +65,11 @@ export function PaymentsScreen() {
 
   const qs = buildDateQueryString(datePreset, {
     direction: dirTab === 'ALL' ? '' : dirTab,
-    search: search.trim(),
+    search: debouncedSearch.trim(),
   });
 
   const paymentsQuery = useQuery({
-    queryKey: ['payments-all', dirTab, datePreset, search],
+    queryKey: ['payments-all', dirTab, datePreset, debouncedSearch],
     queryFn: () => apiFetch<PaymentRecord[]>(`/api/payments${qs}`),
   });
   const profileQuery = useQuery({

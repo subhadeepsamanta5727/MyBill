@@ -21,6 +21,48 @@ export class ApiError extends Error {
   }
 }
 
+const REQUEST_TIMEOUT_MS = 35_000;
+const GET_RETRY_DELAY_MS = 1_500;
+const RETRYABLE_STATUSES = new Set([502, 503, 504]);
+
+function delayMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs = REQUEST_TIMEOUT_MS
+): Promise<Response> {
+  const controller = new AbortController();
+  const externalSignal = init.signal;
+  const onAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onAbort, { once: true });
+    }
+  }
+
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+    externalSignal?.removeEventListener('abort', onAbort);
+  }
+}
+
+export function wakeServerInBackground(serverUrl?: string): void {
+  const target = serverUrl || useAuthStore.getState().serverUrl;
+  const clean = normalizeServerUrl(target);
+  if (!clean) return;
+  void fetchWithTimeout(`${clean}/api/health`, { method: 'GET' }, 45_000).catch(() => {
+    // Ignore background wake errors; real API requests surface actionable messages.
+  });
+}
+
 export async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
   const { serverUrl, token, logout } = useAuthStore.getState();
   const base = serverUrl.replace(/\/+$/, '');
@@ -34,13 +76,37 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  let res: Response;
-  try {
-    res = await fetch(url, { ...options, headers });
-  } catch (err) {
+  const method = (options.method ?? 'GET').toUpperCase();
+  const canRetry = method === 'GET' || method === 'HEAD';
+  const maxAttempts = canRetry ? 2 : 1;
+
+  let res: Response | null = null;
+  let lastErr: unknown;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      res = await fetchWithTimeout(url, { ...options, headers });
+      if (canRetry && attempt < maxAttempts && RETRYABLE_STATUSES.has(res.status)) {
+        await delayMs(GET_RETRY_DELAY_MS);
+        continue;
+      }
+      break;
+    } catch (err) {
+      lastErr = err;
+      if (canRetry && attempt < maxAttempts && !options.signal?.aborted) {
+        await delayMs(GET_RETRY_DELAY_MS);
+        continue;
+      }
+    }
+  }
+
+  if (!res) {
+    const timedOut = lastErr instanceof Error && lastErr.name === 'AbortError';
     throw new ApiError(
       0,
-      `Cannot connect to API server (${base}). Check internet/Wi-Fi and Server URL (free cloud servers may take ~30-50s to wake up).`
+      timedOut
+        ? `Request timed out waiting for ${base}. Check your connection or wake the server and try again.`
+        : `Cannot connect to API server (${base}). Check internet/Wi-Fi and Server URL (free cloud servers may take ~30-50s to wake up).`
     );
   }
 

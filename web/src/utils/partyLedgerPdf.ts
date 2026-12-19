@@ -1,5 +1,3 @@
-import { jsPDF } from 'jspdf';
-import autoTable from 'jspdf-autotable';
 import type { BusinessProfileDto } from '@mybill/shared';
 import type { PartyRecord } from '../store/posStore';
 
@@ -74,14 +72,18 @@ function detectImageFormat(dataUrl: string): 'PNG' | 'JPEG' | 'WEBP' {
 }
 
 /** Generates and downloads a date-filtered Party Ledger PDF statement. */
-export function downloadPartyLedgerPdf({
+export async function downloadPartyLedgerPdf({
   party,
   entries,
   summary,
   profile,
   from,
   to,
-}: PartyLedgerPdfParams): string {
+}: PartyLedgerPdfParams): Promise<string> {
+  const [{ jsPDF }, { default: autoTable }] = await Promise.all([
+    import('jspdf'),
+    import('jspdf-autotable'),
+  ]);
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const margin = 12;

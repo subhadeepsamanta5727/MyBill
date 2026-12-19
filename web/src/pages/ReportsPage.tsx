@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import ExcelJS from 'exceljs';
 import { Download, FileSpreadsheet } from 'lucide-react';
 import { formatINR, type BusinessProfileDto } from '@mybill/shared';
 import { apiFetch } from '../api/client';
@@ -22,6 +21,7 @@ async function exportRowsToExcel(
   headers: string[],
   rows: (string | number)[][]
 ) {
+  const { default: ExcelJS } = await import('exceljs');
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet(sheetName);
   ws.addRow(headers);

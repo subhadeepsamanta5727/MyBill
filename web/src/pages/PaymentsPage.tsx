@@ -23,6 +23,7 @@ import {
 } from '../components/common/ProofImageField';
 import { QuickUpiQrModal } from '../components/pos/QuickUpiQrModal';
 import type { InvoiceRecord } from '../components/pos/UpiQrModal';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import type { PartyRecord } from '../store/posStore';
 import type { CompressedBillImage } from '../utils/imageCompress';
 
@@ -69,12 +70,13 @@ export function PaymentsPage() {
   const [listDirectionFilter, setListDirectionFilter] = useState<'ALL' | 'IN' | 'OUT'>('ALL');
   const [datePreset, setDatePreset] = useState<DatePreset>('ALL');
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 300);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
   useEffect(() => {
     setPage(1);
-  }, [listDirectionFilter, datePreset, search]);
+  }, [listDirectionFilter, datePreset, debouncedSearch]);
 
   const { data: profile } = useQuery({
     queryKey: ['business-profile'],
@@ -87,11 +89,11 @@ export function PaymentsPage() {
   });
 
   const { data: payments = [] } = useQuery({
-    queryKey: ['payments', listDirectionFilter, datePreset, search],
+    queryKey: ['payments', listDirectionFilter, datePreset, debouncedSearch],
     queryFn: () => {
       const params = buildDatePresetQuery(datePreset);
       if (listDirectionFilter !== 'ALL') params.set('direction', listDirectionFilter);
-      if (search.trim()) params.set('search', search.trim());
+      if (debouncedSearch.trim()) params.set('search', debouncedSearch.trim());
       return apiFetch<PaymentRecord[]>(`/api/payments?${params.toString()}`);
     },
   });

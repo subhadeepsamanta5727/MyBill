@@ -90,50 +90,105 @@ partyRouter.post('/bulk', requireAuth, async (req, res, next) => {
     const rows = z.array(partyInputSchema).min(1).parse(req.body.rows ?? req.body);
     const result = await withDbTransaction(async (session) => {
       const opts = sessionOpts(session);
+      const phones = Array.from(new Set(rows.map((r) => r.phone).filter((p): p is string => Boolean(p))));
+      const names = Array.from(new Set(rows.map((r) => r.name)));
+
+      const orConditions: Array<Record<string, unknown>> = [];
+      if (phones.length > 0) orConditions.push({ phone: { $in: phones } });
+      if (names.length > 0) orConditions.push({ name: { $in: names } });
+
+      const existingParties =
+        orConditions.length > 0 ? await Party.find({ $or: orConditions }, null, opts) : [];
+
+      const byPhone = new Map<string, (typeof existingParties)[number]>();
+      const byName = new Map<string, (typeof existingParties)[number]>();
+      for (const p of existingParties) {
+        if (p.phone) byPhone.set(p.phone, p);
+        byName.set(p.name, p);
+      }
+
+      const bulkUpdateMap = new Map<string, Record<string, unknown>>();
+      const stagedNewDocs: Array<Record<string, unknown> & { currentBalancePaise: number }> = [];
+      const stagedNewByPhone = new Map<string, Record<string, unknown>>();
+      const stagedNewByName = new Map<string, Record<string, unknown>>();
       let created = 0;
       let updated = 0;
 
       for (const row of rows) {
-        const matchQuery = row.phone
-          ? { $or: [{ phone: row.phone }, { name: row.name }] }
-          : { name: row.name };
-        const existing = await Party.findOne(matchQuery, null, opts);
+        const existing = (row.phone ? byPhone.get(row.phone) : undefined) ?? byName.get(row.name);
         if (existing) {
-          existing.name = row.name;
-          existing.type = row.type;
-          existing.phone = row.phone;
-          existing.email = row.email;
-          existing.address = row.address;
-          existing.gstin = row.gstin;
-          existing.stateCode = row.stateCode;
-          await existing.save(opts);
+          const updateFields = {
+            name: row.name,
+            type: row.type,
+            phone: row.phone,
+            email: row.email,
+            address: row.address,
+            gstin: row.gstin,
+            stateCode: row.stateCode,
+          };
+          Object.assign(existing, updateFields);
+          if (row.phone) byPhone.set(row.phone, existing);
+          byName.set(row.name, existing);
+          bulkUpdateMap.set(existing._id.toString(), updateFields);
+          updated += 1;
+          continue;
+        }
+
+        const staged =
+          (row.phone ? stagedNewByPhone.get(row.phone) : undefined) ?? stagedNewByName.get(row.name);
+        if (staged) {
+          staged.name = row.name;
+          staged.type = row.type;
+          staged.phone = row.phone;
+          staged.email = row.email;
+          staged.address = row.address;
+          staged.gstin = row.gstin;
+          staged.stateCode = row.stateCode;
+          if (row.phone) stagedNewByPhone.set(row.phone, staged);
+          stagedNewByName.set(row.name, staged);
           updated += 1;
         } else {
-          const [party] = await Party.create(
-            [{ ...row, currentBalancePaise: row.openingBalancePaise }],
-            opts
-          );
-          if (row.openingBalancePaise !== 0) {
-            await PartyLedger.create(
-              [
-                {
-                  partyId: party._id,
-                  partyName: party.name,
-                  refType: 'OPENING',
-                  refId: party._id,
-                  refNumber: 'TSV-PASTE',
-                  debitPaise: row.openingBalancePaise > 0 ? row.openingBalancePaise : 0,
-                  creditPaise: row.openingBalancePaise < 0 ? Math.abs(row.openingBalancePaise) : 0,
-                  balanceAfterPaise: row.openingBalancePaise,
-                  note: 'Opening balance via bulk paste',
-                },
-              ],
-              opts
-            );
-          }
+          const doc = { ...row, currentBalancePaise: row.openingBalancePaise };
+          stagedNewDocs.push(doc);
+          if (row.phone) stagedNewByPhone.set(row.phone, doc);
+          stagedNewByName.set(row.name, doc);
           created += 1;
         }
       }
+
+      if (bulkUpdateMap.size > 0) {
+        await Party.bulkWrite(
+          [...bulkUpdateMap.entries()].map(([id, setFields]) => ({
+            updateOne: {
+              filter: { _id: id },
+              update: { $set: setFields },
+            },
+          })),
+          opts
+        );
+      }
+
+      if (stagedNewDocs.length > 0) {
+        const insertedParties = await Party.insertMany(stagedNewDocs, opts);
+        const ledgerEntries = insertedParties
+          .filter((party) => party.currentBalancePaise !== 0)
+          .map((party) => ({
+            partyId: party._id,
+            partyName: party.name,
+            refType: 'OPENING',
+            refId: party._id,
+            refNumber: 'TSV-PASTE',
+            debitPaise: party.currentBalancePaise > 0 ? party.currentBalancePaise : 0,
+            creditPaise: party.currentBalancePaise < 0 ? Math.abs(party.currentBalancePaise) : 0,
+            balanceAfterPaise: party.currentBalancePaise,
+            note: 'Opening balance via bulk paste',
+          }));
+
+        if (ledgerEntries.length > 0) {
+          await PartyLedger.insertMany(ledgerEntries, opts);
+        }
+      }
+
       return { created, updated };
     });
 

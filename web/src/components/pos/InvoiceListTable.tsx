@@ -13,6 +13,7 @@ import {
 import { Modal } from '../common/Modal';
 import { PrintInvoiceModal } from './PrintInvoiceModal';
 import { UpiQrModal, type InvoiceRecord } from './UpiQrModal';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 
 interface InvoiceListTableProps {
   allowedTypes?: InvoiceType[];
@@ -31,6 +32,7 @@ export function InvoiceListTable({
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 300);
   const [qrInvoice, setQrInvoice] = useState<InvoiceRecord | null>(null);
   const [printState, setPrintState] = useState<{
     invoice: InvoiceRecord;
@@ -41,7 +43,7 @@ export function InvoiceListTable({
 
   useEffect(() => {
     setPage(1);
-  }, [typeFilter, search, datePreset]);
+  }, [typeFilter, debouncedSearch, datePreset]);
 
   const { data: profile } = useQuery({
     queryKey: ['business-profile'],
@@ -51,12 +53,12 @@ export function InvoiceListTable({
   const allowedTypesKey = allowedTypes?.join(',') ?? '';
 
   const { data: invoices = [], isLoading } = useQuery({
-    queryKey: ['invoices', typeFilter, allowedTypesKey, search, datePreset],
+    queryKey: ['invoices', typeFilter, allowedTypesKey, debouncedSearch, datePreset],
     queryFn: () => {
       const params = buildDatePresetQuery(datePreset);
       if (typeFilter) params.set('type', typeFilter);
       if (allowedTypesKey) params.set('types', allowedTypesKey);
-      if (search) params.set('search', search);
+      if (debouncedSearch) params.set('search', debouncedSearch);
       return apiFetch<InvoiceRecord[]>(`/api/invoices?${params.toString()}`);
     },
   });

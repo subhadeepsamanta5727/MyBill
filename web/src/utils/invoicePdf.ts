@@ -1,5 +1,3 @@
-import { jsPDF } from 'jspdf';
-import autoTable from 'jspdf-autotable';
 import {
   amountInWordsINR,
   getStateName,
@@ -95,10 +93,14 @@ export async function captureSvgQrAsPng(containerId = 'print-section'): Promise<
 }
 
 /** Generates and downloads a clean A4 GST Invoice PDF. */
-export function downloadInvoicePdf(
+export async function downloadInvoicePdf(
   invoice: InvoiceRecord,
   options: InvoicePdfOptions
-): string {
+): Promise<string> {
+  const [{ jsPDF }, { default: autoTable }] = await Promise.all([
+    import('jspdf'),
+    import('jspdf-autotable'),
+  ]);
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();

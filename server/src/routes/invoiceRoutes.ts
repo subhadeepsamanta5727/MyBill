@@ -56,10 +56,35 @@ invoiceRouter.get('/', requireAuth, async (req, res, next) => {
       query.invoiceDate = range;
     }
 
+    const rawLimit = Number(req.query.limit);
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(Math.floor(rawLimit), 2000) : 2000;
+    const rawPage = req.query.page !== undefined ? Number(req.query.page) : undefined;
+    const projection = {
+      'sellerSnapshot.logoDataUrl': 0,
+      'sellerSnapshot.signatureDataUrl': 0,
+      customerSignatureDataUrl: 0,
+    };
+
+    if (rawPage !== undefined && Number.isFinite(rawPage) && rawPage >= 1) {
+      const page = Math.floor(rawPage);
+      const skip = (page - 1) * limit;
+      const [items, total] = await Promise.all([
+        Invoice.find(query)
+          .select(projection)
+          .sort({ invoiceDate: -1, createdAt: -1 })
+          .skip(skip)
+          .limit(limit)
+          .lean(),
+        Invoice.countDocuments(query),
+      ]);
+      res.json({ items, total, page, limit });
+      return;
+    }
+
     const invoices = await Invoice.find(query)
-      .select({ 'sellerSnapshot.logoDataUrl': 0, 'sellerSnapshot.signatureDataUrl': 0 })
+      .select(projection)
       .sort({ invoiceDate: -1, createdAt: -1 })
-      .limit(2000)
+      .limit(limit)
       .lean();
     res.json(invoices);
   } catch (err) {

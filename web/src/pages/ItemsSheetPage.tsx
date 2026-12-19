@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import {
@@ -29,11 +29,13 @@ import {
   type GstRate,
 } from '@mybill/shared';
 import { apiFetch } from '../api/client';
+import { paginateSlice, PaginationBar } from '../components/common/ListFilterPagination';
 import { Modal } from '../components/common/Modal';
 import {
   SpreadsheetGrid,
   type SpreadsheetColumnMeta,
 } from '../components/grid/SpreadsheetGrid';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import type { CategoryRecord, ItemRecord } from '../store/posStore';
 import {
   downloadSampleItemsCsv,
@@ -123,11 +125,14 @@ function formatPct(pct: number): string {
 export function ItemsSheetPage() {
   const qc = useQueryClient();
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 300);
   const [categoryFilter, setCategoryFilter] = useState('');
+  const [onlyLowStock, setOnlyLowStock] = useState(false);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(100);
   const [newCategoryName, setNewCategoryName] = useState('');
   const [modalQuickCategory, setModalQuickCategory] = useState('');
   const [showModalNewCategory, setShowModalNewCategory] = useState(false);
-  const [onlyLowStock, setOnlyLowStock] = useState(false);
   const [toast, setToast] = useState('');
   const [showAddModal, setShowAddModal] = useState(false);
   const [showCategoryModal, setShowCategoryModal] = useState(false);
@@ -220,11 +225,15 @@ export function ItemsSheetPage() {
   });
   const stockEnabled = profile?.enableStockHandling ?? true;
 
+  useEffect(() => {
+    setPage(1);
+  }, [debouncedSearch, categoryFilter, onlyLowStock]);
+
   const { data: items = [], isLoading } = useQuery({
-    queryKey: ['items', search, stockEnabled ? onlyLowStock : false],
+    queryKey: ['items', debouncedSearch, stockEnabled ? onlyLowStock : false],
     queryFn: () =>
       apiFetch<ItemRecord[]>(
-        `/api/items?search=${encodeURIComponent(search)}&lowStock=${stockEnabled ? onlyLowStock : false}`
+        `/api/items?search=${encodeURIComponent(debouncedSearch)}&lowStock=${stockEnabled ? onlyLowStock : false}`
       ),
   });
 
@@ -555,6 +564,11 @@ export function ItemsSheetPage() {
       (it) => (it.category ?? '').trim().toLowerCase() === categoryFilter.toLowerCase()
     );
   }, [items, categoryFilter]);
+
+  const { items: pagedItems, safePage } = useMemo(
+    () => paginateSlice(filteredItems, page, pageSize),
+    [filteredItems, page, pageSize]
+  );
 
   const columns = useMemo<ColumnDef<ItemRecord, unknown>[]>(
     () => [
@@ -1040,9 +1054,10 @@ export function ItemsSheetPage() {
           Loading items sheet...
         </div>
       ) : (
-        <SpreadsheetGrid
-          data={filteredItems}
-          columns={columns}
+        <div className="space-y-3">
+          <SpreadsheetGrid
+            data={pagedItems}
+            columns={columns}
           rowClassName={(item) =>
             stockEnabled && item.currentStockBase <= item.lowStockThresholdBase
               ? 'bg-red-50/35'
@@ -1089,7 +1104,17 @@ export function ItemsSheetPage() {
                 )
               : undefined
           }
-        />
+          />
+          {filteredItems.length > 0 && (
+            <PaginationBar
+              page={safePage}
+              pageSize={pageSize}
+              totalItems={filteredItems.length}
+              onPageChange={setPage}
+              onPageSizeChange={setPageSize}
+            />
+          )}
+        </div>
       )}
 
       {/* Add Item Modal */}

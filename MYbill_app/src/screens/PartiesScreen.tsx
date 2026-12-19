@@ -20,12 +20,14 @@ import { PartyQuickPayModal } from '../components/PartyQuickPayModal';
 import { formatINR, getStateName } from '../shared';
 import { theme } from '../theme';
 import type { BusinessProfileDto, PartyRecord } from '../types/api';
+import { useDebouncedValue } from '../utils/useDebouncedValue';
 
 const PARTY_TABS = ['CUSTOMER', 'SUPPLIER', 'ALL'] as const;
 
 export function PartiesScreen({ showTabHeader = false }: { showTabHeader?: boolean }) {
   const navigation = useNavigation<any>();
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 250);
   const [tab, setTab] = useState<(typeof PARTY_TABS)[number]>('CUSTOMER');
   const [dueOnly, setDueOnly] = useState(false);
   const [page, setPage] = useState(1);
@@ -43,7 +45,7 @@ export function PartiesScreen({ showTabHeader = false }: { showTabHeader?: boole
   });
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = debouncedSearch.trim().toLowerCase();
     return (partiesQuery.data ?? []).filter((p) => {
       if (tab === 'CUSTOMER' && p.type === 'SUPPLIER') return false;
       if (tab === 'SUPPLIER' && p.type === 'CUSTOMER') return false;
@@ -55,7 +57,7 @@ export function PartiesScreen({ showTabHeader = false }: { showTabHeader?: boole
         (p.gstin ?? '').toLowerCase().includes(q)
       );
     });
-  }, [partiesQuery.data, search, tab, dueOnly]);
+  }, [partiesQuery.data, debouncedSearch, tab, dueOnly]);
 
   const pageSize = 20;
   const paged = filtered.slice((page - 1) * pageSize, page * pageSize);

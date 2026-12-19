@@ -18,6 +18,7 @@ import { Party } from '../models/Party.js';
 import { PartyLedger } from '../models/PartyLedger.js';
 import { Payment } from '../models/Payment.js';
 import { StockLedger } from '../models/StockLedger.js';
+import { invalidateBusinessProfileCache } from './businessProfileCache.js';
 
 function formatDocNumber(prefix: string, seq: number): string {
   const padded = String(seq).padStart(5, '0');
@@ -50,6 +51,7 @@ async function allocateSequenceNumber(
   if (!profile) {
     throw new AppError(400, 'Business profile is not configured yet');
   }
+  invalidateBusinessProfileCache();
 
   const prefix = String(profile[prefixField] ?? 'DOC-');
   const seq = Number(profile[seqField] ?? 1);
@@ -266,32 +268,50 @@ export async function createInvoiceTransactional(
             ? 'INVOICE_PURCHASE'
             : 'CREDIT_NOTE';
 
+      const touchedItemIds = new Set<string>();
+      const stockLedgerDocs: Array<Record<string, unknown>> = [];
+
       for (const line of createdInvoice.lines) {
-        const item = itemMap.get(line.itemId!.toString())!;
+        const itemIdStr = line.itemId!.toString();
+        const item = itemMap.get(itemIdStr)!;
         const delta = roundQty(line.baseQty * stockSign);
         const nextStock = roundQty(item.currentStockBase + delta);
         item.currentStockBase = nextStock;
-        await item.save(opts);
+        touchedItemIds.add(itemIdStr);
 
-        await StockLedger.create(
-          [
-            {
-              itemId: item._id,
-              itemName: item.name,
-              sku: item.sku,
-              refType: stockRefType,
-              refId: createdInvoice._id,
-              refNumber: invoiceNumber,
-              baseQtyDelta: delta,
-              balanceAfterBase: nextStock,
-              unitCostPaise:
-                dto.invoiceType === 'PURCHASE' ? line.baseUnitPricePaise : item.purchasePricePaise,
-              note: `${dto.invoiceType} ${invoiceNumber} (${line.enteredQty} ${line.unitLabel})`,
-              createdBy: userId ? new Types.ObjectId(userId) : undefined,
-            },
-          ],
+        stockLedgerDocs.push({
+          itemId: item._id,
+          itemName: item.name,
+          sku: item.sku,
+          refType: stockRefType,
+          refId: createdInvoice._id,
+          refNumber: invoiceNumber,
+          baseQtyDelta: delta,
+          balanceAfterBase: nextStock,
+          unitCostPaise:
+            dto.invoiceType === 'PURCHASE' ? line.baseUnitPricePaise : item.purchasePricePaise,
+          note: `${dto.invoiceType} ${invoiceNumber} (${line.enteredQty} ${line.unitLabel})`,
+          createdBy: userId ? new Types.ObjectId(userId) : undefined,
+        });
+      }
+
+      if (touchedItemIds.size > 0) {
+        await Item.bulkWrite(
+          [...touchedItemIds].map((id) => {
+            const item = itemMap.get(id)!;
+            return {
+              updateOne: {
+                filter: { _id: item._id },
+                update: { $set: { currentStockBase: item.currentStockBase } },
+              },
+            };
+          }),
           opts
         );
+      }
+
+      if (stockLedgerDocs.length > 0) {
+        await StockLedger.insertMany(stockLedgerDocs, opts);
       }
     }
 

@@ -1,4 +1,3 @@
-import ExcelJS from 'exceljs';
 import {
   calcDiscountPercentFromMrpAndPrice,
   calcPriceFromMrpAndDiscount,
@@ -493,6 +492,7 @@ export async function parseItemsUploadFileDetailed(file: File): Promise<BulkImpo
   }
 
   if (lower.endsWith('.xlsx')) {
+    const { default: ExcelJS } = await import('exceljs');
     const buffer = await file.arrayBuffer();
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(buffer);
@@ -524,6 +524,7 @@ export async function parseItemsUploadFile(file: File): Promise<ParsedBulkItemPa
 
 /** Downloads a formatted sample .xlsx template for Excel bulk upload. */
 export async function downloadSampleItemsExcel(): Promise<void> {
+  const { default: ExcelJS } = await import('exceljs');
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('Items Template');
   ws.addRow(SAMPLE_HEADERS);

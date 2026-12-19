@@ -71,7 +71,7 @@ export function PrintInvoiceModal({
     setDownloadingPdf(true);
     try {
       const qrPngDataUrl = showQrOnPrint ? await captureSvgQrAsPng('print-section') : undefined;
-      downloadInvoicePdf(mergedInvoice, {
+      await downloadInvoicePdf(mergedInvoice, {
         showLineGst,
         showQrOnPrint,
         showTermsOnPrint,

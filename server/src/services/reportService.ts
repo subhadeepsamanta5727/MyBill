@@ -7,6 +7,7 @@ import { Party } from '../models/Party.js';
 import { PartyLedger } from '../models/PartyLedger.js';
 import { Payment } from '../models/Payment.js';
 import { parseLocalDateBoundary } from '../utils/dateRange.js';
+import { getCachedBusinessProfile } from './businessProfileCache.js';
 
 function buildDateFilter(from?: string, to?: string, tzOffsetMinutes?: number) {
   if (!from && !to) return undefined;
@@ -22,10 +23,8 @@ export async function getDashboardSummary() {
   const startOfToday = new Date();
   startOfToday.setHours(0, 0, 0, 0);
 
-  const profile = await BusinessProfile.findOne({ key: 'DEFAULT' })
-    .select('enableStockHandling')
-    .lean();
-  const stockEnabled = profile?.enableStockHandling ?? true;
+  const profile = await getCachedBusinessProfile();
+  const stockEnabled = (profile?.enableStockHandling as boolean | undefined) ?? true;
 
   const [
     todaySalesAgg,
@@ -305,7 +304,12 @@ export async function getPartyStatementReport(
 }
 
 export async function getStockSummaryReport() {
-  const items = await Item.find({ isActive: true }).sort({ name: 1 }).lean();
+  const items = await Item.find({ isActive: true })
+    .select(
+      'name sku hsnCode baseUnit secondaryUnit conversionFactor currentStockBase lowStockThresholdBase purchasePricePaise salePricePaise'
+    )
+    .sort({ name: 1 })
+    .lean();
   const rows = items.map((item) => {
     const stockValuePaise = Math.round(Math.max(0, item.currentStockBase) * item.purchasePricePaise);
     const retailValuePaise = Math.round(Math.max(0, item.currentStockBase) * item.salePricePaise);
@@ -350,57 +354,67 @@ export async function getItemProfitReport(
   const match: Record<string, unknown> = { invoiceType: { $in: ['SALE', 'CREDIT_NOTE'] } };
   if (dateFilter) match.invoiceDate = dateFilter;
 
-  const invoices = await Invoice.find(match).lean();
-  const map = new Map<
-    string,
+  const aggregated = await Invoice.aggregate<{
+    _id: Types.ObjectId;
+    itemName: string;
+    sku: string;
+    soldQtyBase: number;
+    returnedQtyBase: number;
+    netQtyBase: number;
+    revenueTaxablePaise: number;
+    cogsPaise: number;
+  }>([
+    { $match: match },
+    { $unwind: '$lines' },
+    { $match: { 'lines.itemId': { $ne: null } } },
     {
-      itemId: string;
-      itemName: string;
-      sku: string;
-      soldQtyBase: number;
-      returnedQtyBase: number;
-      netQtyBase: number;
-      revenueTaxablePaise: number;
-      cogsPaise: number;
-      grossProfitPaise: number;
-    }
-  >();
+      $project: {
+        itemId: '$lines.itemId',
+        itemName: '$lines.itemName',
+        sku: '$lines.sku',
+        sign: { $cond: [{ $eq: ['$invoiceType', 'CREDIT_NOTE'] }, -1, 1] },
+        baseQty: '$lines.baseQty',
+        taxableValuePaise: '$lines.taxableValuePaise',
+        lineCogsPaise: {
+          $round: [
+            { $multiply: ['$lines.baseQty', { $ifNull: ['$lines.purchaseCostPaise', 0] }] },
+            0,
+          ],
+        },
+      },
+    },
+    {
+      $group: {
+        _id: '$itemId',
+        itemName: { $first: '$itemName' },
+        sku: { $first: '$sku' },
+        soldQtyBase: { $sum: { $cond: [{ $eq: ['$sign', 1] }, '$baseQty', 0] } },
+        returnedQtyBase: { $sum: { $cond: [{ $eq: ['$sign', -1] }, '$baseQty', 0] } },
+        netQtyBase: { $sum: { $multiply: ['$baseQty', '$sign'] } },
+        revenueTaxablePaise: { $sum: { $multiply: ['$taxableValuePaise', '$sign'] } },
+        cogsPaise: { $sum: { $multiply: ['$lineCogsPaise', '$sign'] } },
+      },
+    },
+  ]);
 
-  for (const inv of invoices) {
-    const sign = inv.invoiceType === 'CREDIT_NOTE' ? -1 : 1;
-    for (const line of inv.lines) {
-      if (!line.itemId) continue;
-      const key = line.itemId.toString();
-      const existing = map.get(key) ?? {
-        itemId: key,
-        itemName: line.itemName,
-        sku: line.sku,
-        soldQtyBase: 0,
-        returnedQtyBase: 0,
-        netQtyBase: 0,
-        revenueTaxablePaise: 0,
-        cogsPaise: 0,
-        grossProfitPaise: 0,
-      };
-
-      if (sign === 1) existing.soldQtyBase += line.baseQty;
-      else existing.returnedQtyBase += line.baseQty;
-
-      existing.netQtyBase += line.baseQty * sign;
-      existing.revenueTaxablePaise += line.taxableValuePaise * sign;
-      existing.cogsPaise += Math.round(line.baseQty * (line.purchaseCostPaise ?? 0)) * sign;
-      existing.grossProfitPaise = existing.revenueTaxablePaise - existing.cogsPaise;
-      map.set(key, existing);
-    }
-  }
-
-  const rows = [...map.values()].map((r) => ({
-    ...r,
-    marginPercent:
-      r.revenueTaxablePaise > 0
-        ? Math.round((r.grossProfitPaise / r.revenueTaxablePaise) * 10000) / 100
-        : 0,
-  }));
+  const rows = aggregated.map((r) => {
+    const grossProfitPaise = r.revenueTaxablePaise - r.cogsPaise;
+    return {
+      itemId: r._id.toString(),
+      itemName: r.itemName,
+      sku: r.sku,
+      soldQtyBase: r.soldQtyBase,
+      returnedQtyBase: r.returnedQtyBase,
+      netQtyBase: r.netQtyBase,
+      revenueTaxablePaise: r.revenueTaxablePaise,
+      cogsPaise: r.cogsPaise,
+      grossProfitPaise,
+      marginPercent:
+        r.revenueTaxablePaise > 0
+          ? Math.round((grossProfitPaise / r.revenueTaxablePaise) * 10000) / 100
+          : 0,
+    };
+  });
 
   const totals = rows.reduce(
     (acc, r) => {
@@ -422,7 +436,14 @@ export async function getGstReport(from?: string, to?: string, tzOffsetMinutes?:
   };
   if (dateFilter) match.invoiceDate = dateFilter;
 
-  const invoices = await Invoice.find(match).sort({ invoiceDate: -1 }).lean();
+  const invoices = await Invoice.find(match)
+    .select({
+      'sellerSnapshot.logoDataUrl': 0,
+      'sellerSnapshot.signatureDataUrl': 0,
+      customerSignatureDataUrl: 0,
+    })
+    .sort({ invoiceDate: -1 })
+    .lean();
 
   const salesAndReturns = invoices.filter(
     (i) => i.invoiceType === 'SALE' || i.invoiceType === 'CREDIT_NOTE'

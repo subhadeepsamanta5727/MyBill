@@ -11,7 +11,7 @@ import {
   useSafeAreaInsets,
 } from 'react-native-safe-area-context';
 import { Calculator, Home, Menu, Search, Users } from 'lucide-react-native';
-import { queryClient } from './src/api/client';
+import { queryClient, wakeServerInBackground } from './src/api/client';
 import { DashboardScreen } from './src/screens/DashboardScreen';
 import { ExpensesScreen } from './src/screens/ExpensesScreen';
 import { InvoicesScreen } from './src/screens/InvoicesScreen';
@@ -125,11 +125,17 @@ function MainTabs() {
 }
 
 function RootNavigator() {
-  const { token, hydrated, hydrate } = useAuthStore();
+  const { token, hydrated, hydrate, serverUrl } = useAuthStore();
 
   useEffect(() => {
     void hydrate();
   }, [hydrate]);
+
+  useEffect(() => {
+    if (hydrated && serverUrl) {
+      wakeServerInBackground(serverUrl);
+    }
+  }, [hydrated, serverUrl]);
 
   if (!hydrated) {
     return (
